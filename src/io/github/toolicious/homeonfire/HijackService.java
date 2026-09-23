@@ -608,6 +608,18 @@ public class HijackService extends AccessibilityService {
     private volatile boolean pendingHomeTabCapture = false;
 
     /**
+     * Set once {@link #tryCaptureFromCurrentFocus} finds the input focus on a plain View
+     * covering the launcher's whole window. The newer Compose launcher reports every
+     * focus that way, so no retry can read a tab there. Each attempt still has to wait
+     * for the launcher and holds up the Home redirect behind it (measured 2026-09-23 on
+     * Fire OS 8.1.8.2: 0.3 to 1.1 s per arrival). The older View-based launcher answered
+     * the same read with the tab itself within 20 ms, so it keeps the path. Fire OS 7 is
+     * left out, since its app-switch lock holds the redirect far longer anyway. The
+     * focus-event path in {@link #handleFocusEvent} keeps capturing either way.
+     */
+    private boolean windowCaptureUseless = false;
+
+    /**
      * Allows other components (typically MainActivity) to temporarily
      * suspend the hijack. Useful right before firing an intent that
      * might pass through the Amazon launcher.
@@ -2226,9 +2238,12 @@ public class HijackService extends AccessibilityService {
      * when the launcher activity does not emit TYPE_VIEW_FOCUSED but
      * the OS has nevertheless already set default focus on the Home
      * tab; we read it straight off the current root.
+     *
+     * Given up for good on Fire OS 8 once the launcher reports the focus on its whole
+     * screen, see {@link #windowCaptureUseless}.
      */
     private void tryCaptureFromCurrentFocus() {
-        if (!pendingHomeTabCapture) return;
+        if (!pendingHomeTabCapture || windowCaptureUseless) return;
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) return;
         try {
@@ -2247,6 +2262,16 @@ public class HijackService extends AccessibilityService {
                 android.graphics.Rect b = new android.graphics.Rect();
                 focused.getBoundsInScreen(b);
                 storeBoundsIfPlausible(b, focused.getClassName(), "window-state path");
+                android.graphics.Rect rootBounds = new android.graphics.Rect();
+                root.getBoundsInScreen(rootBounds);
+                if (!MASK_SUPPORTED && b.equals(rootBounds)
+                        && "android.view.View".equals(String.valueOf(focused.getClassName()))) {
+                    windowCaptureUseless = true;
+                    if (prefs.isVerboseLogging()) {
+                        Log.i(TAG, "window-state capture off: the launcher reports focus"
+                                + " on its whole screen");
+                    }
+                }
             } finally {
                 focused.recycle();
             }
