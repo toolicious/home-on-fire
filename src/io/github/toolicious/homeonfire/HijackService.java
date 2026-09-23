@@ -962,8 +962,15 @@ public class HijackService extends AccessibilityService {
         // a report from a launcher we have no markers for still shows what it calls its
         // tabs. Short of that sample there is no way to learn another Fire OS build's
         // navigation bar, since we cannot read that device ourselves.
+        //
+        // The walk holds up the Home redirect below, because the launcher answers node
+        // queries slowly while it is still building its screen (measured in logs from
+        // 2026-09-15 to 2026-09-22: up to 1.2 s on a TV, 1.1 s on a Fire TV Stick). Its
+        // answer only counts within APPS_SECTION_TRUST_MS of an Apps grid window, so
+        // outside of that the walk is skipped unless verbose logging wants it for the log.
         boolean verbose = prefs.isVerboseLogging();
-        SectionScan scan = scanActiveWindow(verbose);
+        boolean sectionCounts = now - lastAppsGridAt < APPS_SECTION_TRUST_MS;
+        SectionScan scan = verbose || sectionCounts ? scanActiveWindow(verbose) : null;
         int section = scan == null ? SECTION_UNKNOWN : scan.section;
         // Apps press or Home press. The Apps button and the Home key both end in
         // HomeActivity_vNext, since venezia starts that activity itself, so the window
@@ -979,8 +986,7 @@ public class HijackService extends AccessibilityService {
         // all. It still gets a time bound: the launcher keeps showing Apps long after the
         // press (measured: 7.8 s later), and an unbounded reading would swallow a real
         // Home press that lands on that leftover screen.
-        boolean appsSection = section == SECTION_APPS
-                && now - lastAppsGridAt < APPS_SECTION_TRUST_MS;
+        boolean appsSection = section == SECTION_APPS && sectionCounts;
         boolean appsHandover = appsSection || now - lastAppsGridAt < APPS_HANDOVER_MS;
         if (verbose) {
             // pkg is the window we actually WALKED, which is not always Amazon's: a
