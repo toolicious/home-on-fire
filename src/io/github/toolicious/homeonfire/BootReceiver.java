@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.os.SystemClock;
 import android.util.Log;
 
 /**
@@ -20,6 +21,19 @@ import android.util.Log;
  * standard Amazon boot flow proceeds.
  */
 public class BootReceiver extends BroadcastReceiver {
+    private static final long HOME_RECOVERY_WINDOW_MS = 30_000L;
+    private static long recoverHomeUntil;
+
+    static void cancelHomeRecovery() {
+        recoverHomeUntil = 0;
+    }
+
+    static boolean consumeHomeRecovery() {
+        boolean pending = recoverHomeUntil > SystemClock.elapsedRealtime();
+        cancelHomeRecovery();
+        return pending;
+    }
+
 
     @Override
     public void onReceive(Context ctx, Intent intent) {
@@ -58,6 +72,9 @@ public class BootReceiver extends BroadcastReceiver {
         launch.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try {
             ctx.startActivity(launch);
+            // Fire OS can finish starting Amazon Home after accepting this launch.
+            // Let the accessibility service recover once if it sees that handoff.
+            recoverHomeUntil = SystemClock.elapsedRealtime() + HOME_RECOVERY_WINDOW_MS;
             Log.i(HijackService.TAG, "Boot: launched " + target);
         } catch (Exception e) {
             Log.e(HijackService.TAG, "Boot: failed to launch " + target, e);

@@ -705,6 +705,7 @@ public class HijackService extends AccessibilityService {
         }
 
         if (isLongPressPanel(pkgStr, clsStr)) {
+            BootReceiver.cancelHomeRecovery();
             handleQuickSettingsLongPress();
             return;
         }
@@ -756,6 +757,15 @@ public class HijackService extends AccessibilityService {
             }
         }
         if (isAmazonHome) {
+            if (BootReceiver.consumeHomeRecovery()
+                    && prefs.getLaunchOnBoot()
+                    && System.currentTimeMillis() >= bypassUntil) {
+                String target = prefs.getTargetPackage();
+                if (target != null && !target.isEmpty()
+                        && launchTarget(target, "Amazon Home covered the boot launch")) {
+                    return;
+                }
+            }
             handleAmazonHomeArrival();
         }
     }
@@ -1368,6 +1378,7 @@ public class HijackService extends AccessibilityService {
         boolean isUp = event.getAction() == KeyEvent.ACTION_UP;
 
         if (isDown) {
+            BootReceiver.cancelHomeRecovery();
             trackKeyState(keyCode);
         }
 
