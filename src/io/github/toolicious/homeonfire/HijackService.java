@@ -384,12 +384,13 @@ public class HijackService extends AccessibilityService {
     private static final long DUPLICATE_EVENT_GUARD_MS = 300L;
 
     /**
-     * How long after a redirect an Amazon home event is first checked against the window
-     * in front before it may redirect again. Covers the late repeat event that can arrive
-     * after {@link #DUPLICATE_EVENT_GUARD_MS} has already run out, see
-     * {@link #handleAmazonHomeArrival}.
+     * How long after a launch of ours an Amazon home event is first checked against the
+     * window in front before it may redirect again. Covers the late repeat event that can
+     * arrive after {@link #DUPLICATE_EVENT_GUARD_MS} has already run out, see
+     * {@link #handleAmazonHomeArrival}. Measured: 0.6 s after a Home redirect, 4.0 s after
+     * the relaunch of an app bound to the Apps button.
      */
-    private static final long LATE_HOME_EVENT_WINDOW_MS = 3_000L;
+    private static final long LATE_HOME_EVENT_WINDOW_MS = 5_000L;
 
     /**
      * How long after a window-triggered redirect an arrival on the branded surface still
@@ -415,6 +416,12 @@ public class HijackService extends AccessibilityService {
 
     /** Wall-clock time of the most recent hijack we performed. */
     private long lastHijackAt = 0L;
+
+    /**
+     * Package started at {@link #lastHijackAt}: the Home target, or the app a mapped
+     * button launched.
+     */
+    private String lastLaunchedPkg = null;
 
     /** The re-assert scheduled by the last window-triggered redirect, so a new one can cancel it. */
     private Runnable pendingReassert = null;
@@ -972,8 +979,8 @@ public class HijackService extends AccessibilityService {
      *    Home key, so anything we DO see between hijacks can only be
      *    a non-Home press; absence of a Back key implies the user
      *    pressed Home twice)
-     *  - a late repeat event of the last redirect, once the target already owns the
-     *    active window
+     *  - a late repeat event of our last launch, once the app we started (target or
+     *    a mapped button's app) already owns the active window
      */
     private void handleAmazonHomeArrival() {
         String prev = previousForegroundPkg;
@@ -1160,12 +1167,17 @@ public class HijackService extends AccessibilityService {
         // 8.1.8.5, #11). Past the guard above it started the target a second time. By then
         // the target already owns the active window, which a real second press would have
         // handed back to Amazon home.
-        if (now - lastHijackAt < LATE_HOME_EVENT_WINDOW_MS) {
+        // The same happens after a mapped button: on 2026-11-17 an Apps press relaunched
+        // the bound app once, and a last Amazon home event came 4.0 s after that relaunch,
+        // with the bound app already in front. So compare against whatever we launched
+        // last, not only the target.
+        if (now - lastHijackAt < LATE_HOME_EVENT_WINDOW_MS && lastLaunchedPkg != null) {
             String front = scan != null ? scan.pkg : currentForegroundPackage();
-            if (target.equals(front)) {
+            if (lastLaunchedPkg.equals(front)) {
                 if (prefs.isVerboseLogging()) {
-                    Log.i(TAG, "Auto-hijack skipped: " + target + " is already in front, "
-                            + (now - lastHijackAt) + "ms after the last hijack");
+                    Log.i(TAG, "Auto-hijack skipped: " + lastLaunchedPkg
+                            + " is already in front, " + (now - lastHijackAt)
+                            + "ms after the last launch");
                 }
                 return;
             }
@@ -1646,6 +1658,7 @@ public class HijackService extends AccessibilityService {
             // near-simultaneous WSE / focus event is suppressed and no
             // caller can forget to set it.
             lastHijackAt = System.currentTimeMillis();
+            lastLaunchedPkg = target;
             // Clear any active long-press bypass window. We've just
             // explicitly taken the user back into the target, so the
             // "stay on Amazon home" intent from a prior long-press is
