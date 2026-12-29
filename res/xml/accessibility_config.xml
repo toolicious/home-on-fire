@@ -20,7 +20,7 @@
 
   flagReportViewIds fills in AccessibilityNodeInfo.getViewIdResourceName().
   Without it the framework leaves that field null for View-based nodes,
-  and HijackService.launcherSection() reads exactly those ids to tell
+  and HijackService.scanActiveWindow() reads exactly those ids to tell
   the launcher's Apps screen from its Home screen. Both are the same
   activity, so nothing in the window event itself separates them.
 -->
