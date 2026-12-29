@@ -515,6 +515,9 @@ public class HijackService extends AccessibilityService {
     };
     private static final String[] HOME_SECTION_VIEW_IDS = {
             "nav-tab-movies_and_tv",
+            // The reduced bar Amazon home shows when its services are blocked (Fire OS
+            // 8.1.8.5, 2026-11-17): only nav-tab-menu-tab and nav-tab-offline_home_tab_id.
+            "nav-tab-offline_home",
     };
 
     /**
@@ -1887,6 +1890,8 @@ public class HijackService extends AccessibilityService {
     /** View id prefixes of the launcher's Home tab, the one the Back/OK gesture acts on. */
     private static final String[] HOME_TAB_VIEW_IDS = {
             "nav-tab-movies_and_tv_home",
+            // Same tab in the reduced bar without Amazon's services.
+            "nav-tab-offline_home",
     };
 
     /** True when a view id names the launcher's Home tab. */
