@@ -427,6 +427,15 @@ public class HijackService extends AccessibilityService {
     private Runnable pendingReassert = null;
     /** When that redirect ran, to tell its launch chain from a later return by the user. */
     private long lastWindowLaunchAt = 0L;
+    /** The branded package whose window triggered that redirect. */
+    private String lastWindowLaunchBranded = null;
+
+    /**
+     * The Appstore screen that starts an app for a branded button whose app is installed
+     * through the store (Disney+ on Fire OS 8.1.8.5, 2026-11-17). It comes up after a
+     * bare venezia window that looks the same as the Apps grid's.
+     */
+    private static final String STORE_APP_LAUNCH_CLASS = "com.amazon.venezia.pdi.AppLaunchActivity";
     /**
      * App a mapped button launched; the launch time is {@link #lastWindowLaunchAt}. For {@link #BUTTON_LAUNCH_GRACE_MS} after
      * that launch an Amazon home arrival comes from the button's own screen closing, not
@@ -745,6 +754,18 @@ public class HijackService extends AccessibilityService {
             if (AMAZON_APPS_GRID.equals(pkgStr) && !isAppsGridWindow(clsStr)
                     && prefs.isLaunchKeyEnabled() && prefs.isVerboseLogging()) {
                 Log.i(TAG, "Appstore screen ignored, not the Apps grid: " + clsStr);
+            }
+            // The Apps grid and the store's app launch both open with the same bare
+            // venezia window. Log what else that event carries, so a report can show
+            // whether the two differ there already.
+            if (AMAZON_APPS_GRID.equals(pkgStr) && prefs.isVerboseLogging()) {
+                Log.i(TAG, "verbose venezia cls=" + clsStr
+                        + " text=" + event.getText()
+                        + " desc=" + event.getContentDescription()
+                        + " title=" + windowTitle(event.getWindowId()));
+            }
+            if (AMAZON_APPS_GRID.equals(pkgStr) && STORE_APP_LAUNCH_CLASS.equals(clsStr)) {
+                dropAppsButtonLaunch();
             }
             // Remember the Apps grid whether or not a slot is bound to it, so the Amazon
             // home it hands over to can be told from a Home press in both cases.
@@ -1298,6 +1319,7 @@ public class HijackService extends AccessibilityService {
         // Nothing to re-assert after a launch that never happened (target uninstalled).
         if (!launchTarget(appToLaunch, reason, false)) return;
         lastWindowLaunchAt = now;
+        lastWindowLaunchBranded = brandedPkg;
         // Only the Apps grid gets the grace window. It is the one surface that starts
         // Amazon home by itself, so only there can an arrival be the button rather than
         // the user. Measured 2026-09-15 with Prime Video, Netflix and Disney+ all mapped:
@@ -1681,6 +1703,41 @@ public class HijackService extends AccessibilityService {
             Log.e(TAG, "Failed to launch " + target, e);
             return false;
         }
+    }
+
+    /**
+     * The Appstore is starting an app for another branded button (Disney+), not opening
+     * the Apps grid. Its first bare venezia window already ran the Apps button's slot
+     * (2026-11-17: the bound app came up, then a re-assert started it again 0.7 s later).
+     * Drop the re-assert and the grace window so the store's app can come up. The app
+     * the slot launched stays in front until then.
+     */
+    private void dropAppsButtonLaunch() {
+        if (!AMAZON_APPS_GRID.equals(lastWindowLaunchBranded)
+                || System.currentTimeMillis() - lastWindowLaunchAt >= BUTTON_LAUNCH_GRACE_MS) {
+            return;
+        }
+        if (pendingReassert != null && mainHandler != null) {
+            mainHandler.removeCallbacks(pendingReassert);
+        }
+        pendingReassert = null;
+        pendingButtonApp = null;
+        lastWindowLaunchBranded = null;
+        Log.i(TAG, "Appstore is starting another app, dropped the Apps button launch");
+    }
+
+    /** Title of the window with this id, or null. Verbose logging only. */
+    private CharSequence windowTitle(int windowId) {
+        if (android.os.Build.VERSION.SDK_INT < 24) return null;
+        java.util.List<android.view.accessibility.AccessibilityWindowInfo> windows = getWindows();
+        if (windows == null) return null;
+        CharSequence title = null;
+        for (android.view.accessibility.AccessibilityWindowInfo win : windows) {
+            if (win == null) continue;
+            if (title == null && win.getId() == windowId) title = win.getTitle();
+            win.recycle();
+        }
+        return title;
     }
 
     /**
