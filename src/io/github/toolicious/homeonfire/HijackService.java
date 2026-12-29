@@ -384,6 +384,14 @@ public class HijackService extends AccessibilityService {
     private static final long DUPLICATE_EVENT_GUARD_MS = 300L;
 
     /**
+     * How long after a redirect an Amazon home event is first checked against the window
+     * in front before it may redirect again. Covers the late repeat event that can arrive
+     * after {@link #DUPLICATE_EVENT_GUARD_MS} has already run out, see
+     * {@link #handleAmazonHomeArrival}.
+     */
+    private static final long LATE_HOME_EVENT_WINDOW_MS = 3_000L;
+
+    /**
      * How long after a window-triggered redirect an arrival on the branded surface still
      * counts as that launch chain (Prime opens further activities right after) instead of
      * the user coming back out of the app we opened.
@@ -964,6 +972,8 @@ public class HijackService extends AccessibilityService {
      *    Home key, so anything we DO see between hijacks can only be
      *    a non-Home press; absence of a Back key implies the user
      *    pressed Home twice)
+     *  - a late repeat event of the last redirect, once the target already owns the
+     *    active window
      */
     private void handleAmazonHomeArrival() {
         String prev = previousForegroundPkg;
@@ -1141,6 +1151,21 @@ public class HijackService extends AccessibilityService {
                     Log.i(TAG, "Auto-hijack skipped: within " + debounce + "ms guard,"
                             + " no Back since last hijack (double-press escape "
                             + (prefs.isEscapeDoublePress() ? "on" : "off") + ")");
+                }
+                return;
+            }
+        }
+        // A late event of the same press. Amazon's launcher can send another window event
+        // about a second after the redirect, while it is still loading (measured on Fire OS
+        // 8.1.8.5, #11). Past the guard above it started the target a second time. By then
+        // the target already owns the active window, which a real second press would have
+        // handed back to Amazon home.
+        if (now - lastHijackAt < LATE_HOME_EVENT_WINDOW_MS) {
+            String front = scan != null ? scan.pkg : currentForegroundPackage();
+            if (target.equals(front)) {
+                if (prefs.isVerboseLogging()) {
+                    Log.i(TAG, "Auto-hijack skipped: " + target + " is already in front, "
+                            + (now - lastHijackAt) + "ms after the last hijack");
                 }
                 return;
             }
