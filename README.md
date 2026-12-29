@@ -97,12 +97,12 @@ analytics, no data collection of any kind. See
 ## Compatibility
 
 **<ins>Fire OS 8</ins>: Supported**<br>
-Built and tested on Fire OS 8.1.7.4 to 8.1.8.2 on an Amazon Ember
-TV. Should also work on older Fire OS 8.x builds out of the box. The app targets
-Android API 34 with a minimum of API 21.
+Built and tested on Fire OS 8.1.7.4 to 8.1.8.5 on an Amazon Ember
+TV. Should also work on older Fire OS 8.x builds out of the box. The app targets Android API 34 with a
+minimum of API 21.
 
 **<ins>Fire OS 7</ins>: Supported**<br>
-Verified on Fire OS 7.7.1.4 to 7.7.1.5, confirmed across community
+Verified on Fire OS 7.7.1.4 to 7.7.1.7, confirmed across community
 reports. Android 9 holds a Home-triggered launch for up to 5 seconds
 (the app-switch lock), so your target appears a few seconds late; Home on
 Fire covers the wait with a loading animation (or a plain black screen)
@@ -295,7 +295,7 @@ adb shell pm grant io.github.toolicious.homeonfire android.permission.WRITE_SECU
 One-shot grant, persists across reboots.
 
 > [!TIP]
-> Doing this from a phone instead of a PC? The apps that connect to the Fire TV and drop you into a shell prompt (not Termux) put you inside the device's own shell, so there is no `adb` command there. Run just the inner part, without the `adb shell` prefix: `pm grant io.github.toolicious.homeonfire android.permission.WRITE_SECURE_SETTINGS`
+> Typing into a shell prompt on the Fire TV itself? Phone apps that connect to the Fire TV (not Termux) and the shell window of PC tools like ADBLink put you inside the device's own shell. There is no `adb` command there. Run just the inner part, without the `adb shell` prefix: `pm grant io.github.toolicious.homeonfire android.permission.WRITE_SECURE_SETTINGS`
 
 #### 6. Launch the app
 
