@@ -49,9 +49,9 @@ import android.view.accessibility.AccessibilityNodeInfo;
  *  - Long-press Home in the target opens Amazon home with a
  *    bypass window ({@link #LONGPRESS_REDIRECT_BYPASS_MS}) during
  *    which the auto-hijack is suspended.
- *  - Double-press Home: a second Amazon-home arrival within
- *    {@link #HIJACK_DEBOUNCE_MS} of the first hijack (with no Back
- *    keypress in between) is bypassed. The Back-since-hijack check
+ *  - Double-press Home: a second Amazon-home arrival soon after the
+ *    redirect, with no Back (or no key at all, past the first second)
+ *    in between, is left alone, see {@link DoublePress}. The key check
  *    keeps back-induced exits firing the hijack normally.
  *  - {@link #requestBypass}: MainActivity can call this before
  *    firing an intent that might briefly transit through the
@@ -391,33 +391,16 @@ public class HijackService extends AccessibilityService {
     private boolean menuLongPressFired = false;
 
     /**
-     * Wall-clock window after a hijack during which a follow-up
-     * Amazon-home arrival is treated as a deliberate double-press
-     * escape: provided no Back keypress occurred in between. The
-     * Back-since-hijack check lets back-induced exits (which are
-     * NOT a double-press) still trigger the auto-hijack inside this
-     * same window.
-     *
-     * Picked to be tight enough that an isolated single Home press
-     * a second or two after the previous hijack is NOT misread as a
-     * double-press, while still loose enough for a comfortable
-     * double-click (which typically settles around 800-1200 ms
-     * including the brief Amazon-home flash and the target's return
-     * to foreground).
+     * How long after one of our launches a window or focus event may not launch again
+     * (mapped buttons, the focus inference). The double-press escape has its own rules
+     * in {@link DoublePress}, which starts from the same second.
      */
-    private static final long HIJACK_DEBOUNCE_MS = 1_000L;
-
-    /**
-     * Short guard used instead of {@link #HIJACK_DEBOUNCE_MS} when the double-press
-     * escape is switched off: long enough to swallow the repeat events a single Home
-     * press produces, short enough that a deliberate second press still redirects.
-     */
-    private static final long DUPLICATE_EVENT_GUARD_MS = 300L;
+    private static final long HIJACK_DEBOUNCE_MS = DoublePress.GUARD_MS;
 
     /**
      * How long after a launch of ours an Amazon home event is first checked against the
      * window in front before it may redirect again. Covers the late repeat event that can
-     * arrive after {@link #DUPLICATE_EVENT_GUARD_MS} has already run out, see
+     * arrive after {@link DoublePress#DUPLICATE_MS} has already run out, see
      * {@link #handleAmazonHomeArrival}. Measured: 0.6 s after a Home redirect, 4.0 s after
      * the relaunch of an app bound to the Apps button.
      */
@@ -447,6 +430,13 @@ public class HijackService extends AccessibilityService {
 
     /** Wall-clock time of the most recent hijack we performed. */
     private long lastHijackAt = 0L;
+
+    /**
+     * {@link #lastHijackAt} of the last launch that answered a Home press (the redirect
+     * from Amazon home or the focus inference). Only after those does the longer
+     * double-press window of {@link DoublePress#ESCAPE_MS} apply.
+     */
+    private long homeRedirectAt = 0L;
 
     /**
      * Package started at {@link #lastHijackAt}: the Home target, or the app a mapped
@@ -1053,11 +1043,10 @@ public class HijackService extends AccessibilityService {
      *    quicksettings, none of which expose a Leanback launcher entry) after a recent
      *    OK/Back; returning from a full Amazon app such as Prime Video still redirects
      *  - active long-press bypass window
-     *  - detected double-presses (within debounce, no Back between
-     *    last hijack and this WSE: Fire OS firmware-intercepts the
-     *    Home key, so anything we DO see between hijacks can only be
-     *    a non-Home press; absence of a Back key implies the user
-     *    pressed Home twice). With the escape on, this starts a visit
+     *  - detected double-presses, see {@link DoublePress} (Fire OS firmware-intercepts
+     *    the Home key, so anything we DO see between hijacks can only be a non-Home
+     *    press; absence of a Back key, or of any key past the first second, implies
+     *    the user pressed Home twice). With the escape on, this starts a visit
      *  - a late repeat event of our last launch, once the app we started (target or
      *    a mapped button's app) already owns the active window
      */
@@ -1281,32 +1270,34 @@ public class HijackService extends AccessibilityService {
         //    "leave me on Amazon home", i.e. the double-press escape.
         // With the escape off we keep only the short technical guard, so a deliberate
         // second press (well over 300 ms after the first) redirects again instead of
-        // stranding the user on Amazon home.
-        long debounce = prefs.isEscapeDoublePress()
-                ? HIJACK_DEBOUNCE_MS : DUPLICATE_EVENT_GUARD_MS;
-        if (now - lastHijackAt < debounce) {
-            // Keys we did not see (other app in front, issue #14) may have held a Back.
-            boolean backSinceHijack = (lastKeyCode == KeyEvent.KEYCODE_BACK
-                    && lastKeyTime > lastHijackAt) || keyFilter.keysUnseenSince(lastHijackAt);
-            if (!backSinceHijack) {
-                if (prefs.isVerboseLogging()) {
-                    Log.i(TAG, "Auto-hijack skipped: within " + debounce + "ms guard,"
-                            + " no Back since last hijack (double-press escape "
-                            + (prefs.isEscapeDoublePress() ? "on" : "off") + ")");
-                }
-                // The user stays on Amazon home, so a visit starts. Amazon home then moves
-                // its focus to the Home tab by itself, which pulled the user back into the
-                // target (TV test of 2026-11-17). A second event of the press that already
-                // redirected finds the target in front and starts nothing.
-                if (prefs.isEscapeDoublePress()) {
-                    String front = scan != null ? scan.pkg : currentForegroundPackage();
-                    if (lastLaunchedPkg == null || !lastLaunchedPkg.equals(front)) {
-                        visit.beginAtArrival(null, "double-press escape", now);
-                        Log.i(TAG, "Amazon UI visit started: double-press escape");
-                    }
-                }
-                return;
+        // stranding the user on Amazon home. See DoublePress for the windows.
+        boolean escapeOn = prefs.isEscapeDoublePress();
+        long sinceLaunch = now - lastHijackAt;
+        boolean keySince = lastKeyTime > lastHijackAt;
+        boolean backSince = keySince && lastKeyCode == KeyEvent.KEYCODE_BACK;
+        boolean afterHomeRedirect = lastHijackAt != 0L && homeRedirectAt == lastHijackAt;
+        // Keys we did not see (other app in front, issue #14) may have held a Back.
+        boolean unseen = keyFilter.keysUnseenSince(lastHijackAt);
+        if (DoublePress.holdsArrival(sinceLaunch, escapeOn, afterHomeRedirect,
+                backSince, keySince, unseen)) {
+            if (prefs.isVerboseLogging()) {
+                Log.i(TAG, "Auto-hijack skipped: " + sinceLaunch + "ms after our launch,"
+                        + " no " + (sinceLaunch < HIJACK_DEBOUNCE_MS ? "Back" : "key")
+                        + " since (double-press escape " + (escapeOn ? "on" : "off")
+                        + ", after a Home redirect: " + afterHomeRedirect + ")");
             }
+            // The user stays on Amazon home, so a visit starts. Amazon home then moves
+            // its focus to the Home tab by itself, which pulled the user back into the
+            // target (TV test of 2026-11-17). A second event of the press that already
+            // redirected finds the target in front and starts nothing.
+            if (escapeOn) {
+                String front = scan != null ? scan.pkg : currentForegroundPackage();
+                if (lastLaunchedPkg == null || !lastLaunchedPkg.equals(front)) {
+                    visit.beginAtArrival(null, "double-press escape", now);
+                    Log.i(TAG, "Amazon UI visit started: double-press escape");
+                }
+            }
+            return;
         }
         // A late event of the same press. Amazon's launcher can send another window event
         // about a second after the redirect, while it is still loading (measured on Fire OS
@@ -1329,7 +1320,9 @@ public class HijackService extends AccessibilityService {
             }
         }
         // lastHijackAt is armed inside launchTarget on success.
-        launchTarget(target, "Redirected Home (from " + prev + ")");
+        if (launchTarget(target, "Redirected Home (from " + prev + ")")) {
+            homeRedirectAt = lastHijackAt;
+        }
     }
 
     /** Framework/system packages whose windows are transient decor, never a learn target. */
@@ -2523,7 +2516,10 @@ public class HijackService extends AccessibilityService {
         String target = prefs.getTargetPackage();
         if (target == null || target.isEmpty() || target.equals(getPackageName())) return;
         // lastHijackAt is armed inside launchTarget on success.
-        launchTarget(target, "Inferred Home press from focus event on Home tab (" + viewId + ")");
+        if (launchTarget(target,
+                "Inferred Home press from focus event on Home tab (" + viewId + ")")) {
+            homeRedirectAt = lastHijackAt;
+        }
     }
 
     /**
