@@ -503,9 +503,9 @@ public class MainActivity extends Activity {
     /**
      * Replace-Home row. A plain switch-row on every Fire OS version; on Fire OS 7 it also
      * carries a right-hand choice box, in the same column as the map-custom-buttons boxes
-     * below, for what covers the screen during the ~5 s launch delay: the loading animation
-     * or a plain black screen with a loading message. Fire OS 8 has no delay and no overlay,
-     * so the box is Fire OS 7 only.
+     * below, for what covers the screen while Fire OS holds the launch for up to 5 s: the
+     * loading animation or a plain black screen with a loading message. Fire OS 8 has no
+     * delay and no overlay, so the box is Fire OS 7 only.
      */
     private void addHomeRow(LinearLayout content) {
         final LinearLayout row = new LinearLayout(this);
@@ -525,6 +525,7 @@ public class MainActivity extends Activity {
             public void onCheckedChanged(CompoundButton b, boolean isChecked) {
                 if (suppressSwitchEvents) return;
                 prefs.setHijackEnabled(isChecked);
+                HijackService.onHomeOptionsChanged(MainActivity.this);
                 updateCoverBoxState(); // the cover choice only applies while the redirect runs
                 updateEscapeBoxState(); // so do the escape gestures
             }
@@ -549,8 +550,13 @@ public class MainActivity extends Activity {
             }
         });
         row.setOnKeyListener(new RightNavGuard(null));
-        attachTip(row, getString(isFos7OrOlder()
-                ? R.string.switch_hijack_tip_fos7 : R.string.switch_hijack_tip));
+        attachTip(row, new TipSource() {
+            @Override public int tip() {
+                if (!isFos7OrOlder()) return R.string.switch_hijack_tip;
+                return isAlarmStartPossible()
+                        ? R.string.switch_hijack_tip_fos7 : R.string.switch_hijack_tip_fos7_slow;
+            }
+        });
 
         hijackSwitch = sw;
         hijackRow = row;
@@ -597,8 +603,13 @@ public class MainActivity extends Activity {
                 new BoolPref() {
                     @Override public boolean get() { return prefs.isEscapeDoublePress(); }
                     @Override public void set(boolean v) { prefs.setEscapeDoublePress(v); }
-                }, dp(2), isFos7OrOlder()
-                        ? R.string.escape_double_box_tip_fos7 : R.string.escape_double_box_tip);
+                }, dp(2), R.string.escape_double_box_tip);
+        attachTip(escapeDoublePair, new TipSource() {
+            @Override public int tip() {
+                return !isFos7OrOlder() || isAlarmStartPossible()
+                        ? R.string.escape_double_box_tip : R.string.escape_double_box_tip_fos7;
+            }
+        });
 
         escapeRow = block;
         LinearLayout.LayoutParams blockLp = new LinearLayout.LayoutParams(
@@ -832,8 +843,7 @@ public class MainActivity extends Activity {
         });
         // RIGHT reaches the value boxes only while enabled; otherwise stay put.
         row.setOnKeyListener(new RightNavGuard(null));
-        attachTip(row, getString(isFos7OrOlder()
-                ? R.string.launch_key_tip_fos7 : R.string.launch_key_tip));
+        attachTip(row, getString(R.string.launch_key_tip));
         outer.addView(row, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -1883,12 +1893,18 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * True on Fire OS 6/7 (API &lt;= 28), where a Home press is delayed by the
-     * system app-switch lock. The instant-shortcut tooltips use this to add the
-     * "no delay, unlike the Home button" note that only applies there.
+     * True on Fire OS 6/7 (API &lt;= 28), where the system holds back a launch after
+     * Home for up to 5 s (the app-switch lock).
      */
     private boolean isFos7OrOlder() {
         return android.os.Build.VERSION.SDK_INT <= 28;
+    }
+
+    /** Fire OS 7: whether Home can get around that wait here, see {@link AlarmStarter}. */
+    private boolean isAlarmStartPossible() {
+        return AlarmStarter.USABLE && !prefs.isOldHomeMethod()
+                && (AccessibilityHelper.hasWriteSecureSettings(this)
+                    || AlarmStarter.firesAtOnce(this));
     }
 
     /**
@@ -2286,6 +2302,23 @@ public class MainActivity extends Activity {
         return tipBox;
     }
 
+    /** A tip that depends on settings, so it is chosen when the view gets the focus. */
+    private interface TipSource {
+        /** String resource of the tip. */
+        int tip();
+    }
+
+    private void attachTip(View v, final TipSource source) {
+        v.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            @Override
+            public void onFocusChange(View view, boolean hasFocus) {
+                if (hasFocus && tipView != null) {
+                    tipView.setText(badgeKeys(getString(source.tip())));
+                }
+            }
+        });
+    }
+
     /**
      * Wires a focus listener on the given view so that when it gains
      * input focus, {@code text} appears in the bottom tip box. Each
@@ -2311,6 +2344,11 @@ public class MainActivity extends Activity {
         // State (target package, accessibility status, ...) might have
         // changed while this activity was paused, e.g. via the picker.
         refresh();
+        // If the service was turned off while the app was not running, nobody has put the
+        // alarm setting back yet (Fire OS 7).
+        if (!AccessibilityHelper.isOurServiceEnabled(this)) {
+            HijackService.onHomeOptionsChanged(this);
+        }
         // A mapped app can destroy this screen mid-learn; put the custom dialog back
         // first, so the row that started the learn exists again before we bind into it.
         if (sCustomDialogOpen && customDialog == null) {

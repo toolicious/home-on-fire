@@ -55,8 +55,9 @@ public class LogViewerActivity extends Activity {
     private TextView hintView;
     /** The last switch row, target of UP from OK. */
     private View lastOptionRow;
-    /** Changes with "Use the old Home method". */
+    /** The two values "Use the old Home method" changes. The second one is Fire OS 7 only. */
     private TextView homeButtonValue;
+    private TextView homeDelayValue;
     /** Whether our accessibility service is actually bound; drives both the status row and the empty-log message. */
     private boolean serviceBound;
 
@@ -192,6 +193,11 @@ public class LogViewerActivity extends Activity {
                 wss ? OK_GREEN : DIM);
         addRow(card, "Replace Home", prefs.isHijackEnabled() ? "on" : "off", DIM);
         homeButtonValue = addRow(card, "Home button", "", DIM);
+        // Only Fire OS 7 holds back a launch after Home.
+        if (Build.VERSION.SDK_INT <= 28) homeDelayValue = addRow(card, "Home delay", "", DIM);
+        // Somebody else may have changed the alarm setting. The next Home press would put it
+        // back, so do that now, or the row below shows a delay that is not there.
+        if (bound) HijackService.onHomeOptionsChanged(this);
         updateHomeRows(prefs);
         addRow(card, "Launch on boot", prefs.getLaunchOnBoot() ? "on" : "off", DIM);
         addButtonAppsRow(card);
@@ -206,6 +212,9 @@ public class LogViewerActivity extends Activity {
         homeButtonValue.setText(prefs.isOldHomeMethod() ? "old method"
                 : announced ? "announced by Fire OS" : "no message yet");
         homeButtonValue.setTextColor(announced ? OK_GREEN : DIM);
+        if (homeDelayValue != null) {
+            homeDelayValue.setText(HijackService.homeDelay(this, prefs));
+        }
     }
 
     /** Apps behind the branded remote buttons, as package and display name. */
@@ -266,12 +275,13 @@ public class LogViewerActivity extends Activity {
     /** "Use the old Home method" (pref {@code old_home_method}), a way back to 1.5.2. */
     private LinearLayout buildOldHomeOption() {
         final Prefs prefs = new Prefs(this);
-        return buildOption(R.string.switch_old_home,
-                KeyBadges.wrap(this, getString(R.string.switch_old_home_tip)),
+        String tip = getString(R.string.switch_old_home_tip);
+        if (Build.VERSION.SDK_INT <= 28) tip += " " + getString(R.string.switch_old_home_tip_fos7);
+        return buildOption(R.string.switch_old_home, KeyBadges.wrap(this, tip),
                 prefs.isOldHomeMethod(), new OptionListener() {
                     @Override public void onToggled(boolean on) {
                         prefs.setOldHomeMethod(on);
-                        HijackService.onHomeOptionsChanged();
+                        HijackService.onHomeOptionsChanged(LogViewerActivity.this);
                         updateHomeRows(prefs);
                     }
                 });

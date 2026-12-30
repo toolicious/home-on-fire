@@ -31,11 +31,12 @@ import android.view.accessibility.AccessibilityNodeInfo;
  *
  * Hijack triggers (each described in its handler's javadoc):
  *  - {@link #onSystemDialogsClosed}: Fire OS announced a Home press →
- *    launch target (Fire OS 8 right away, Fire OS 7 when Amazon home
- *    comes up). Once a device has announced one, Amazon home without a
- *    message no longer counts as a double press, and the focus
- *    inference below is off. "Use the old Home method" on the log
- *    screen turns all of this off.
+ *    launch target right away. Fire OS 7 holds back a launch after Home,
+ *    so there it goes through an alarm ({@link AlarmStarter}), or without
+ *    that when Amazon home comes up. Once a device has announced a press,
+ *    Amazon home without a message no longer counts as a double press,
+ *    and the focus inference below is off. "Use the old Home method" on
+ *    the log screen turns all of this off.
  *  - {@link #handleAmazonHomeArrival}: a fresh HomeActivity_vNext
  *    foreground transition → launch target. Suppressed for Amazon-
  *    area sub-page returns, the long-press bypass window, and
@@ -285,6 +286,9 @@ public class HijackService extends AccessibilityService {
         AppInfo.logIdentity(this, TAG, "Service connected");
         mainHandler = new android.os.Handler(android.os.Looper.getMainLooper());
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
+        if (AlarmStarter.USABLE) alarmStarter = new AlarmStarter(this, mainHandler);
+        AlarmStarter.syncSetting(this, prefs, true);
+        if (MASK_SUPPORTED) Log.i(TAG, "Home delay: " + homeDelay(this, prefs));
         // A fresh service instance must not inherit a suppression window
         // left in the static bypassUntil by a previous instance. The
         // instance timing fields (lastHijackAt, lastKeyTime, lastKeyCode)
@@ -333,10 +337,16 @@ public class HijackService extends AccessibilityService {
         homeKeyWindow.start();
     }
 
-    /** "Use the old Home method" was switched. Takes effect right away. */
-    static void onHomeOptionsChanged() {
+    /**
+     * Replace Home or "Use the old Home method" was switched. Takes effect right away.
+     */
+    static void onHomeOptionsChanged(android.content.Context ctx) {
         HijackService svc = sInstance;
-        if (svc != null) svc.applyHomeOptions();
+        if (svc != null) {
+            svc.applyHomeOptions();
+        } else {
+            AlarmStarter.syncSetting(ctx, new Prefs(ctx), false);
+        }
     }
 
     private void applyHomeOptions() {
@@ -353,6 +363,8 @@ public class HijackService extends AccessibilityService {
             startHomeKeyWindow();
             Log.i(TAG, "Old Home method off");
         }
+        if (old || !prefs.isHijackEnabled()) endAlarmLaunch();
+        AlarmStarter.syncSetting(this, prefs, true);
     }
 
     /** Checks left for Amazon home already being in front after a boot, see {@link #checkBootFront}. */
@@ -430,13 +442,13 @@ public class HijackService extends AccessibilityService {
         }
     }
 
-    /** Starts the target for the boot. Fire OS 7 gets the loading screen as on a Home press. */
+    /** Starts the target for the boot. No loading screen: without Home nothing is held back. */
     private void launchForBoot(String target, String reason) {
         if (System.currentTimeMillis() < bypassUntil || System.currentTimeMillis() < holdUntil) {
             BootReceiver.BOOT.cancel();
             return;
         }
-        if (launchTarget(target, reason)) {
+        if (launchTarget(target, reason, false, Start.BOOT)) {
             BootReceiver.BOOT.onBootLaunched(SystemClock.elapsedRealtime());
         } else {
             BootReceiver.BOOT.cancel();
@@ -492,6 +504,7 @@ public class HijackService extends AccessibilityService {
             if (verbose) Log.i(TAG, "System dialogs closed, reason=" + reason);
             return;
         }
+        homeMessageAt = at;
         if (kind == HomePress.Kind.OWN) {
             if (verbose) Log.i(TAG, "Home message from our own GLOBAL_ACTION_HOME, ignored");
             return;
@@ -519,10 +532,13 @@ public class HijackService extends AccessibilityService {
         boolean hasTarget = target != null && !target.isEmpty()
                 && !target.equals(getPackageName());
         boolean held = at < holdUntil || isLearning();
-        boolean launchHeld = maskArmed && hasTarget && target.equals(maskTargetPkg)
-                && sinceMaskArmed() < MASK_HARD_TIMEOUT_MS;
+        // The launch follows 100 ms later. By then the alarm service has read the setting.
+        AlarmStarter.syncSetting(this, prefs, true);
+        boolean slowStart = isSlowStart();
+        // A start that is still on its way belongs to an earlier press. This one decides anew.
+        if (!slowStart) endAlarmLaunch();
         HomePress.Outcome outcome = homePress.decide(kind, prefs.isHijackEnabled(), hasTarget,
-                held, MASK_SUPPORTED, onAmazonHomeActivity, launchHeld, at);
+                held, slowStart, onAmazonHomeActivity, launchPending(target), at);
         String second = kind == HomePress.Kind.DOUBLE ? " " + gap + "ms after the last" : "";
         switch (outcome) {
             case LAUNCH:
@@ -561,9 +577,9 @@ public class HijackService extends AccessibilityService {
     /** Starts the target for a press Fire OS announced. */
     private void launchForPress(String target) {
         if (target == null || !prefs.isHijackEnabled()) return;
-        // Fire OS 7: the last launch is still held by the app-switch lock, and another one
+        // Slow start: the last launch is still held by the app-switch lock, and another one
         // would only queue up behind it.
-        if (maskArmed && target.equals(maskTargetPkg) && sinceMaskArmed() < MASK_HARD_TIMEOUT_MS) {
+        if (launchPending(target) && isSlowStart()) {
             if (prefs.isVerboseLogging()) {
                 Log.i(TAG, "Home press: launch of " + target + " still pending");
             }
@@ -571,13 +587,16 @@ public class HijackService extends AccessibilityService {
         }
         if (!launchTarget(target, "Home press")) return;
         homeRedirectAt = lastHijackAt;
-        // Fire OS 7 holds the launch for seconds, so a check after one second would only
-        // stack another launch behind it.
-        if (!MASK_SUPPORTED) {
+        if (alarmLaunch.isOnItsWay(lastHijackAt)) {
+            pressLaunchAt = lastHijackAt;
+            homePress.onAlarmLaunched();
+        } else if (!MASK_SUPPORTED) {
             pressLaunchAt = lastHijackAt;
             homePress.onLaunched(lastHijackAt);
             scheduleRecheck();
         }
+        // Otherwise Fire OS 7 holds the launch for seconds, and a check after one second
+        // would only stack another launch behind it.
     }
 
     private final Runnable pressRecheck = new Runnable() {
@@ -621,7 +640,7 @@ public class HijackService extends AccessibilityService {
         }
         homePress.onRelaunched();
         if (launchTarget(target, "Amazon home still in front " + (now - pressLaunchAt)
-                + "ms after our launch for the Home press")) {
+                + "ms after our launch for the Home press", true, Start.AGAIN)) {
             homeRedirectAt = lastHijackAt;
         }
     }
@@ -657,7 +676,7 @@ public class HijackService extends AccessibilityService {
                 }
                 if (!isAmazonHomePackage(currentForegroundPackage())) return;
                 launchTarget(app, "Amazon home came up without a Home press right after"
-                        + " our launch and stayed");
+                        + " our launch and stayed", true, Start.AGAIN);
             }
         };
         mainHandler.postDelayed(pendingVerify, HomePress.VERIFY_MS);
@@ -665,6 +684,162 @@ public class HijackService extends AccessibilityService {
             Log.i(TAG, "Amazon home without a Home message " + sinceLaunch
                     + "ms after our launch, looking again in " + HomePress.VERIFY_MS + "ms");
         }
+    }
+
+    /** Starts apps past the wait Fire OS 7 adds after Home. Null on Fire OS 8. */
+    private AlarmStarter alarmStarter;
+    /** The last start that went through it, and its app. */
+    private final AlarmLaunch alarmLaunch = new AlarmLaunch();
+    private String alarmLaunchPkg;
+    /** The last alarm did not fire. For the log screen. */
+    private boolean alarmFailed;
+    /** When Fire OS last announced Home, for our own GLOBAL_ACTION_HOME as well. */
+    private long homeMessageAt = 0L;
+    /** When Amazon home last showed a window. */
+    private long amazonHomeAt = 0L;
+
+    private final Runnable alarmFireCheck = new Runnable() {
+        @Override public void run() {
+            boolean fired = alarmStarter.wentOut();
+            alarmFailed = !fired;
+            if (alarmLaunch.onFireCheck(fired)) {
+                startDirectly("The alarm did not fire within " + AlarmLaunch.FIRE_MS + "ms");
+            } else if (alarmLaunch.isOnItsWay(System.currentTimeMillis())) {
+                noticeAlarmLaunch(currentForegroundPackage());
+            }
+        }
+    };
+
+    private final Runnable alarmLastCheck = new Runnable() {
+        @Override public void run() { checkAlarmLaunch(); }
+    };
+
+    /** Fire OS 7: whether a launch right after Home can go through an alarm. */
+    private boolean isAlarmStartReady() {
+        return alarmStarter != null && prefs.isHijackEnabled() && !prefs.isOldHomeMethod()
+                && AlarmStarter.firesAtOnce(this);
+    }
+
+    /**
+     * Fire OS 7 holds a launch after Home for up to 5 s: the alarm start is not available,
+     * or it just failed and the direct start in its place is still waiting.
+     */
+    private boolean isSlowStart() {
+        return MASK_SUPPORTED && (!isAlarmStartReady()
+                || alarmLaunch.isHeld(System.currentTimeMillis()));
+    }
+
+    /** Log screen: how long a launch after Home takes on Fire OS 7. */
+    static String homeDelay(android.content.Context ctx, Prefs prefs) {
+        if (prefs.isOldHomeMethod()) return "up to 5 s (old Home method)";
+        HijackService svc = sInstance;
+        if (svc != null && svc.alarmFailed) return "up to 5 s (alarm did not fire)";
+        if (prefs.isHijackEnabled() && AlarmStarter.firesAtOnce(ctx)) {
+            return "skipped by alarm start";
+        }
+        return AccessibilityHelper.hasWriteSecureSettings(ctx)
+                ? "up to 5 s" : "up to 5 s (no grant)";
+    }
+
+    private void watchAlarmLaunch(String pkg, boolean mayRestart) {
+        alarmLaunchPkg = pkg;
+        alarmLaunch.begin(mayRestart, System.currentTimeMillis());
+        mainHandler.postDelayed(alarmFireCheck, AlarmLaunch.FIRE_MS);
+        mainHandler.postDelayed(alarmLastCheck, AlarmLaunch.LAST_CHECK_MS);
+    }
+
+    /** Takes back an alarm that did not fire yet, and stops watching the last start. */
+    private void endAlarmLaunch() {
+        if (alarmStarter == null) return;
+        alarmStarter.drop();
+        alarmLaunch.end();
+        if (mainHandler != null) {
+            mainHandler.removeCallbacks(alarmFireCheck);
+            mainHandler.removeCallbacks(alarmLastCheck);
+        }
+    }
+
+    /** The alarm did not bring the app up, so the same start goes out from here. */
+    private void startDirectly(String why) {
+        String pkg = alarmLaunchPkg;
+        alarmStarter.drop();
+        homePress.onRelaunched();
+        try {
+            if (!TargetIntents.start(this, pkg, pkg.equals(prefs.getTargetPackage()), true)) {
+                Log.w(TAG, why + ". " + pkg + " is not installed or not launchable");
+                return;
+            }
+            Log.i(TAG, why + ". Started " + pkg + " directly");
+            if (AlarmLaunch.mayBeHeld(true, false, sinceHome(Start.AGAIN))) armMask(pkg);
+        } catch (Exception e) {
+            Log.e(TAG, why + ". Failed to start " + pkg + " directly", e);
+        }
+    }
+
+    /** A while after an alarm start whose app showed no window, see {@link AlarmLaunch}. */
+    private void checkAlarmLaunch() {
+        long now = System.currentTimeMillis();
+        if (!alarmLaunch.isOnItsWay(now)) return;
+        String front = currentForegroundPackage();
+        if (noticeAlarmLaunch(front)) return;
+        // The user went to Amazon home on purpose, or a button is being learned.
+        if (now < bypassUntil || now < holdUntil) alarmLaunch.onKey();
+        boolean amazonHome = front != null ? isAmazonHomePackage(front) : onAmazonHomeActivity;
+        if (alarmLaunch.onLastCheck(amazonHome)) {
+            startDirectly("Amazon home still in front " + AlarmLaunch.LAST_CHECK_MS
+                    + "ms after the alarm start");
+        }
+    }
+
+    /**
+     * Home pressed in the target: the alarm start can be so fast that the target never loses
+     * the focus, and then no window event says that it is in front.
+     */
+    private boolean noticeAlarmLaunch(String front) {
+        if (!alarmLaunchPkg.equals(front)) return false;
+        alarmLaunch.onWindow();
+        if (front.equals(prefs.getTargetPackage())) homePress.onTargetShown();
+        timedPkg = null;
+        if (prefs.isVerboseLogging()) Log.i(TAG, front + " is in front without a window event");
+        return true;
+    }
+
+    /**
+     * ms since Fire OS 7 last had a reason to hold launches back. On a device without Home
+     * messages every Amazon home window can come from a Home press. After a boot it does not.
+     */
+    private long sinceHome(Start how) {
+        long home = how == Start.BOOT ? homeMessageAt : Math.max(homeMessageAt, amazonHomeAt);
+        return System.currentTimeMillis() - home;
+    }
+
+    /** Fire OS 7: the launch whose duration goes to the log once its app shows. */
+    private String timedPkg;
+    private long timedLaunchAt;
+    private boolean timedEmptyWindow;
+    /** A window later than this belongs to something else. */
+    private static final long TIMED_MS = 30_000L;
+
+    /**
+     * Logs how long the app took. Many apps first show an empty container for up to 1.5 s,
+     * so that one and the app's own window get a line each.
+     */
+    private void logLaunchTime(CharSequence cls) {
+        long now = System.currentTimeMillis();
+        if (now - timedLaunchAt > TIMED_MS) {
+            timedPkg = null;
+            return;
+        }
+        boolean own = isRealContentClass(cls);
+        if (!own && timedEmptyWindow) return;
+        // Only if Home caused this launch, not a mapped button right after it.
+        boolean afterPress = homeRedirectAt == timedLaunchAt && homeMessageAt != 0L
+                && timedLaunchAt - homeMessageAt < AlarmLaunch.LOCK_MS;
+        Log.i(TAG, timedPkg + (own ? " came up " : " shows an empty window ")
+                + (afterPress ? (now - homeMessageAt) + "ms after the Home press, " : "")
+                + (now - timedLaunchAt) + "ms after the launch, cls=" + cls);
+        if (own) timedPkg = null;
+        else timedEmptyWindow = true;
     }
 
     /** For the arrival log: how long ago the last Home message came. */
@@ -1025,8 +1200,8 @@ public class HijackService extends AccessibilityService {
      * focus that way, so no retry can read a tab there. Each attempt still has to wait
      * for the launcher and holds up the Home redirect behind it (measured 2026-09-23 on
      * Fire OS 8.1.8.2: 0.3 to 1.1 s per arrival). The older View-based launcher answered
-     * the same read with the tab itself within 20 ms, so it keeps the path. Fire OS 7 is
-     * left out, since its app-switch lock holds the redirect far longer anyway. The
+     * the same read with the tab itself within 20 ms, so it keeps the path. Fire OS 7 without
+     * the alarm start is left out, since it holds the redirect far longer anyway. The
      * focus-event path in {@link #handleFocusEvent} keeps capturing either way.
      */
     private boolean windowCaptureUseless = false;
@@ -1097,6 +1272,11 @@ public class HijackService extends AccessibilityService {
                 BootReceiver.BOOT.onAppOpened();
                 Log.i(TAG, "Boot (service): " + pkgStr + " opened, no boot launch over it");
             }
+            // Same for an app opened while an alarm start is on its way.
+            if (alarmLaunch.isOnItsWay(System.currentTimeMillis())
+                    && !pkgStr.equals(alarmLaunchPkg) && isLeanbackLaunchable(pkgStr)) {
+                endAlarmLaunch();
+            }
         }
         if (prefs.isSkipKeysInApps()) {
             keyFilter.onWindow(keyNeedForWindow(pkgStr, clsStr), pkgStr + "/" + clsStr);
@@ -1131,7 +1311,14 @@ public class HijackService extends AccessibilityService {
         // for the target's real content window (an app-specific class) rather than the
         // first transitional one, so the mask is not lifted before the launcher has
         // painted. maskArmed / maskTeardownPending are only set on Fire OS 6/7, so this
-        // is a no-op on Fire OS 8.
+        // is a no-op on Fire OS 8. The same goes for the timing and the alarm start.
+        if (pkgStr != null && pkgStr.equals(timedPkg)) logLaunchTime(cls);
+        if (pkgStr != null && pkgStr.equals(alarmLaunchPkg)) {
+            alarmLaunch.onWindow();
+            if (isRealContentClass(cls) && pkgStr.equals(prefs.getTargetPackage())) {
+                homePress.onTargetShown();
+            }
+        }
         if ((maskArmed || maskTeardownPending) && pkgStr != null
                 && pkgStr.equals(maskTargetPkg)) {
             onMaskTargetEvent(cls);
@@ -1139,6 +1326,7 @@ public class HijackService extends AccessibilityService {
 
         boolean isAmazonHome = isAmazonHomeWindow(pkgStr, clsStr);
         onAmazonHomeActivity = isAmazonHome;
+        if (isAmazonHome) amazonHomeAt = System.currentTimeMillis();
         // Every other window that newly comes to the front moves the visit to Amazon's UI
         // on: an app ends it, Settings opened from the target can start it. Amazon home
         // itself is decided in handleAmazonHomeArrival.
@@ -1397,7 +1585,7 @@ public class HijackService extends AccessibilityService {
      * Auto-hijack when Amazon home appears as a fresh foreground.
      * In the order the code checks them:
      *  - a window that belongs to a Home press Fire OS announced ({@link HomePress}): the
-     *    press already launched the target, or on Fire OS 7 launches it now
+     *    press already launched the target, or with a slow start launches it now
      *  - an active bypass ends a mapped button's grace window (the pending app is dropped)
      *  - inside that grace window the arrival is the button's own screen closing: the app
      *    is launched again (masked on Fire OS 7, at most twice, not while a relaunch is
@@ -1410,7 +1598,8 @@ public class HijackService extends AccessibilityService {
      *    that came just before: left alone on Amazon's Apps screen
      *  - with the Home replacement off, the boot launch is restored once and nothing
      *    else happens
-     *  - a launch of the target still held by the app-switch lock (mask armed): skipped
+     *  - a launch that has not brought its app up yet, because Fire OS 7 holds it (mask
+     *    armed) or the app is still loading after an alarm start: skipped
      *  - a visit to Amazon's UI ({@link ShellVisit}): OK in the target or the Input key in
      *    any app right before starts one (Settings #12, inputs #13) unless the target
      *    already owns the window after our own launch; inside a visit a recent
@@ -1437,6 +1626,8 @@ public class HijackService extends AccessibilityService {
             if (prefs.isVerboseLogging()) {
                 Log.i(TAG, "Amazon home arrival belongs to the Home press " + homekeyAgo(now));
             }
+            // The alarm failed and Fire OS holds the direct start: cover Amazon home.
+            if (alarmLaunch.isHeld(now) && maskArmed) showMask();
             scheduleRecheck();
             return;
         }
@@ -1511,9 +1702,11 @@ public class HijackService extends AccessibilityService {
         if (pendingButtonApp != null && now - lastWindowLaunchAt < BUTTON_LAUNCH_GRACE_MS) {
             String app = pendingButtonApp;
             if ((maskArmed && app.equals(maskTargetPkg))
+                    || (pendingButtonRelaunches > 0 && launchPending(app))
                     || now - pendingRelaunchAt < RELAUNCH_IN_FLIGHT_MS) {
                 // Fire OS 7 keeps the mask armed while the relaunch sits in the app-switch
-                // lock; Fire OS 8 has no mask, so a short time window stands in for it.
+                // lock, or the relaunch went through an alarm and is still loading. Fire OS 8
+                // has neither, so a short time window stands in for them.
                 if (prefs.isVerboseLogging()) {
                     Log.i(TAG, "Amazon home appeared, relaunch of " + app + " still pending");
                 }
@@ -1525,7 +1718,7 @@ public class HijackService extends AccessibilityService {
                     mainHandler.removeCallbacks(pendingReassert);
                 }
                 // The relaunch can land in the app-switch lock like a Home redirect does,
-                // so it gets the loading screen on Fire OS 7.
+                // so it gets the same treatment on Fire OS 7.
                 if (launchTarget(app, "Amazon home appeared while " + app
                         + " was starting, launching it again (" + pendingButtonRelaunches
                         + ")", true)) {
@@ -1587,19 +1780,27 @@ public class HijackService extends AccessibilityService {
         if (!hijackOn) {
             if (boot == BootStart.Stage.RECOVER && prefs.getLaunchOnBoot()
                     && now >= bypassUntil) {
-                launchTarget(target, "Boot: Amazon Home covered the boot launch");
+                launchTarget(target, "Boot: Amazon Home covered the boot launch",
+                        false, Start.BOOT);
             }
             return;
         }
 
-        // The last hijack's launch is still held by the app-switch lock (mask armed for
-        // this target). Another start would only queue up behind it.
-        if (maskArmed && target.equals(maskTargetPkg)
-                && sinceMaskArmed() < MASK_HARD_TIMEOUT_MS) {
-            if (prefs.isVerboseLogging()) {
-                Log.i(TAG, "Auto-hijack skipped: launch of " + target + " still pending");
+        // The last launch has not brought its app up yet. Another start would queue up
+        // behind it in the app-switch lock, or run into it while the app is loading.
+        boolean alarmOnItsWay = alarmLaunch.isOnItsWay(now);
+        if (alarmOnItsWay || launchPending(target)) {
+            // On a device without Home messages, this window can also be the second press of
+            // a double press. That is decided further down.
+            boolean maybeDouble = alarmOnItsWay && role == HomePress.Arrival.LEGACY
+                    && alarmStarter.wentOut();
+            if (!maybeDouble) {
+                if (prefs.isVerboseLogging()) {
+                    Log.i(TAG, "Auto-hijack skipped: launch of "
+                            + (alarmOnItsWay ? alarmLaunchPkg : target) + " still pending");
+                }
+                return;
             }
-            return;
         }
         // A visit to Amazon's own UI, see ShellVisit. Settings opened from the target comes
         // through this window first (#12), with OK in the target as the last key.
@@ -1713,9 +1914,16 @@ public class HijackService extends AccessibilityService {
             if (escapeOn) {
                 String front = scan != null ? scan.pkg : currentForegroundPackage();
                 if (lastLaunchedPkg == null || !lastLaunchedPkg.equals(front)) {
+                    if (alarmOnItsWay) endAlarmLaunch();
                     visit.beginAtArrival(null, "double-press escape", now);
                     Log.i(TAG, "Amazon UI visit started: double-press escape");
                 }
+            }
+            return;
+        }
+        if (alarmOnItsWay) {
+            if (prefs.isVerboseLogging()) {
+                Log.i(TAG, "Auto-hijack skipped: launch of " + alarmLaunchPkg + " still pending");
             }
             return;
         }
@@ -2041,6 +2249,7 @@ public class HijackService extends AccessibilityService {
         // Asking for Amazon home outranks a button launch still in its grace window, and
         // a loading screen for that launch must not cover the Amazon home asked for.
         pendingButtonApp = null;
+        endAlarmLaunch();
         cancelMask();
         // The user asked for Amazon home, so the focus inference must not pull them back.
         visit.begin(null, reason, System.currentTimeMillis());
@@ -2210,6 +2419,7 @@ public class HijackService extends AccessibilityService {
         lastKeyTime = System.currentTimeMillis();
         lastKeyCode = keyCode;
         homePress.onKey();
+        alarmLaunch.onKey();
         if (isDpadNavKey(keyCode)) {
             dpadDrivenFocusPending = true;
         }
@@ -2274,20 +2484,48 @@ public class HijackService extends AccessibilityService {
     }
 
     /**
-     * @param withMask whether to arm the Fire OS 7 masking overlay. Key-code shortcuts
+     * @param withMask whether a launch Fire OS 7 holds back gets the masking overlay. Key-code shortcuts
      *   and the first launch of a mapped app button pass {@code false}: no Home press,
      *   no app-switch lock, nothing to cover. A relaunch of a button app after Amazon
      *   home covered it passes {@code true}, since that start can be held like a Home
      *   redirect.
      */
     private boolean launchTarget(String target, String reasonForLog, boolean withMask) {
+        return launchTarget(target, reasonForLog, withMask, Start.NORMAL);
+    }
+
+    /** What a launch is for. Only matters on Fire OS 7. */
+    private enum Start {
+        NORMAL,
+        /** The second launch for the same Home press. There is no third one. */
+        AGAIN,
+        /** After a boot. Fire OS only holds that launch if Home was pressed just before. */
+        BOOT,
+    }
+
+    /**
+     * On Fire OS 7 the launch goes through an alarm if the system may hold it, see
+     * {@link AlarmStarter}. {@link AlarmLaunch} watches whether the app comes up.
+     */
+    private boolean launchTarget(String target, String reasonForLog, boolean withMask,
+                                 Start how) {
         // The configured target opens on its home page. A mapped button's app opens on its
         // launcher entry, since the button opens an app and not a home screen. If the
         // package declares a home activity, the launch carries CATEGORY_HOME so
         // back-stack handling treats it as such.
         boolean asTarget = target.equals(prefs.getTargetPackage());
+        boolean alarmReady = isAlarmStartReady();
+        // Too late for this launch, but not for the next one.
+        if (!alarmReady) AlarmStarter.syncSetting(this, prefs, true);
+        long sinceHome = sinceHome(how);
+        boolean viaAlarm = AlarmLaunch.wanted(alarmReady, sinceHome);
+        endAlarmLaunch();
         try {
-            if (!TargetIntents.start(this, target, asTarget, true)) {
+            if (viaAlarm) {
+                Intent intent = TargetIntents.intentFor(this, target, asTarget, true);
+                viaAlarm = intent != null && alarmStarter.send(intent);
+            }
+            if (!viaAlarm && !TargetIntents.start(this, target, asTarget, true)) {
                 Log.w(TAG, "Target package not installed or not launchable: " + target);
                 return false;
             }
@@ -2325,8 +2563,21 @@ public class HijackService extends AccessibilityService {
             if (visit.end()) {
                 Log.i(TAG, "Amazon UI visit ended (" + visitReason + "): launching " + target);
             }
-            Log.i(TAG, reasonForLog + ". Launched " + target);
-            if (withMask) armMask(target);
+            Log.i(TAG, reasonForLog + ". Launched " + target
+                    + (viaAlarm ? " through an alarm" : ""));
+            if (viaAlarm) {
+                // Nothing holds this launch, whatever an earlier one was waiting for.
+                cancelMask();
+                watchAlarmLaunch(target, asTarget && withMask && how == Start.NORMAL);
+            }
+            if (MASK_SUPPORTED) {
+                timedPkg = target;
+                timedLaunchAt = lastHijackAt;
+                timedEmptyWindow = false;
+            }
+            if (withMask && AlarmLaunch.mayBeHeld(alarmReady, viaAlarm, sinceHome)) {
+                armMask(target);
+            }
             return true;
         } catch (Exception e) {
             Log.e(TAG, "Failed to launch " + target, e);
@@ -2968,6 +3219,8 @@ public class HijackService extends AccessibilityService {
         long now = System.currentTimeMillis();
         if (now < bypassUntil) return false;
         if (now - lastHijackAt < HIJACK_DEBOUNCE_MS) return false;
+        // The target is still loading after an alarm start.
+        if (alarmLaunch.isOnItsWay(now)) return false;
         if (dpadDriven) return false;
         // Right after an escape, Settings or a move inside Amazon's UI, Amazon home moves
         // its focus to the Home tab by itself. Later on the jump is a Home press again.
@@ -2981,8 +3234,8 @@ public class HijackService extends AccessibilityService {
      * the OS has nevertheless already set default focus on the Home
      * tab; we read it straight off the current root.
      *
-     * Given up for good on Fire OS 8 once the launcher reports the focus on its whole
-     * screen, see {@link #windowCaptureUseless}.
+     * Given up for good once the launcher reports the focus on its whole screen, see
+     * {@link #windowCaptureUseless}.
      */
     private void tryCaptureFromCurrentFocus() {
         if (!pendingHomeTabCapture || windowCaptureUseless) return;
@@ -3006,7 +3259,7 @@ public class HijackService extends AccessibilityService {
                 storeBoundsIfPlausible(b, focused.getClassName(), "window-state path");
                 android.graphics.Rect rootBounds = new android.graphics.Rect();
                 root.getBoundsInScreen(rootBounds);
-                if (!MASK_SUPPORTED && b.equals(rootBounds)
+                if (!isSlowStart() && b.equals(rootBounds)
                         && "android.view.View".equals(String.valueOf(focused.getClassName()))) {
                     windowCaptureUseless = true;
                     if (prefs.isVerboseLogging()) {
@@ -3161,7 +3414,9 @@ public class HijackService extends AccessibilityService {
             mainHandler.removeCallbacksAndMessages(null);
         }
         consumedDownKey = -1;
+        endAlarmLaunch();
         cancelMask();
+        if (prefs != null) AlarmStarter.syncSetting(this, prefs, false);
         if (homeKeyWindow != null) {
             homeKeyWindow.stop();
             homeKeyWindow = null;
@@ -3242,11 +3497,12 @@ public class HijackService extends AccessibilityService {
     // On Android 9 (Fire OS 6/7) a background activity start issued after HOME
     // is deferred by ActivityManager's app-switch lock (APP_SWITCH_DELAY_TIME =
     // 5s), so the target launcher only appears ~5s after Amazon's home flashes.
-    // That delay cannot be removed without root, so we MASK it: a full-screen
-    // TYPE_ACCESSIBILITY_OVERLAY (a window add, which is NOT subject to the
-    // app-switch lock) covers the gap; once the target window actually appears
-    // it stays opaque for a short hold (so the launcher can finish painting)
-    // and then cross-fades out.
+    // An alarm start gets around the lock (AlarmStarter), and then there is
+    // nothing to cover. Where that is not available or fails, we MASK the
+    // wait: a full-screen TYPE_ACCESSIBILITY_OVERLAY (a window add, which is
+    // NOT subject to the app-switch lock) covers the gap; once the target
+    // window actually appears it stays opaque for a short hold (so the
+    // launcher can finish painting) and then cross-fades out.
     //
     // It is self-calibrating, not an assumption: the overlay is only shown if
     // the target has not become foreground within a short grace window (so
@@ -3338,6 +3594,21 @@ public class HijackService extends AccessibilityService {
     }
 
     /**
+     * Our last launch of this app has not shown a window yet: Fire OS holds it back behind
+     * the mask, or it went through an alarm and the app is loading.
+     */
+    private boolean launchPending(String pkg) {
+        if (pkg == null) return false;
+        long now = System.currentTimeMillis();
+        if (pkg.equals(alarmLaunchPkg)
+                && (alarmLaunch.isOnItsWay(now) || alarmLaunch.isHeld(now))) {
+            return true;
+        }
+        return maskArmed && pkg.equals(maskTargetPkg)
+                && sinceMaskArmed() < MASK_HARD_TIMEOUT_MS;
+    }
+
+    /**
      * Drives the mask teardown from the target's window-state events. The first target
      * event cancels a pending grace-show (and, if the mask was never shown, finishes).
      * If the mask is up, we do NOT lift it on that first event, because it can be a
@@ -3347,10 +3618,6 @@ public class HijackService extends AccessibilityService {
      */
     private void onMaskTargetEvent(CharSequence cls) {
         if (maskArmed) {
-            // Logs how long Fire OS held our launch back. Without it a
-            // report only shows that the target came up eventually, not how late.
-            Log.i(TAG, "Target " + maskTargetPkg + " appeared " + sinceMaskArmed()
-                    + "ms after the launch, cls=" + cls);
             maskArmed = false;
             if (maskGraceRunnable != null && mainHandler != null) {
                 mainHandler.removeCallbacks(maskGraceRunnable);

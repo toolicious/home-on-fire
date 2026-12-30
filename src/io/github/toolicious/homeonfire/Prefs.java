@@ -138,8 +138,8 @@ public class Prefs {
 
     /**
      * When true, Home presses are read from the Amazon home window again, as in 1.5.2: no
-     * {@link HomeKeyWindow}. Off by default, a way out for devices where the newer method
-     * causes trouble.
+     * {@link HomeKeyWindow}, and no alarm start on Fire OS 7. Off by default, a way out for
+     * devices where the newer method causes trouble.
      */
     public boolean isOldHomeMethod() {
         return sp.getBoolean(KEY_OLD_HOME_METHOD, false);
@@ -147,6 +147,22 @@ public class Prefs {
 
     public void setOldHomeMethod(boolean enabled) {
         sp.edit().putBoolean(KEY_OLD_HOME_METHOD, enabled).apply();
+    }
+
+    private static final String KEY_MIN_FUTURITY_NOTE = "min_futurity_note";
+
+    /** Fire OS 7: see {@link AlarmConstants.Access#readNote}. */
+    String getMinFuturityNote() {
+        return sp.getString(KEY_MIN_FUTURITY_NOTE, null);
+    }
+
+    /**
+     * Null clears it. Written with commit(), because it has to be on disk before the system
+     * setting changes.
+     */
+    @android.annotation.SuppressLint("ApplySharedPref")
+    boolean setMinFuturityNote(String note) {
+        return sp.edit().putString(KEY_MIN_FUTURITY_NOTE, note).commit();
     }
 
     private static final String KEY_BOOT_START_COUNT = "boot_start_count";

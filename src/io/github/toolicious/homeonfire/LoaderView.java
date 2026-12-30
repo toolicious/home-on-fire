@@ -17,8 +17,8 @@ import java.util.Locale;
 /**
  * Native port of the "FireTV Launcher Loader" animation (originally a
  * browser/React scene, {@code scene.jsx}). It is the loading screen meant to
- * MASK the unavoidable ~5 s Home-button delay on Fire OS 7, where a background
- * activity start is queued behind {@code APP_SWITCH_DELAY_TIME}. Rendering it
+ * MASK the up to 5 s Fire OS 7 can hold back a launch after Home, where the
+ * start is queued behind {@code APP_SWITCH_DELAY_TIME}. Rendering it
  * as plain Canvas drawing (rather than a WebView running React + remote fonts)
  * means it can appear in the very first frame with no cold-start, no network
  * and no extra permission, which is exactly what masking the gap requires.

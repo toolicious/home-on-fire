@@ -37,7 +37,10 @@ public final class HomePressTest {
         boolean hijackOn = true;
         boolean hasTarget = true;
         boolean held;
+        /** Fire OS 7 without the alarm start. */
         boolean fireOs7;
+        /** Fire OS 7 with it: launches go out through an alarm. */
+        boolean alarmStart;
         boolean amazonHomeInFront;
         boolean launchHeld;
         long launchDueAt = Long.MIN_VALUE;
@@ -47,7 +50,8 @@ public final class HomePressTest {
         /** Runs a press launch that is due by {@code t}. */
         void at(long t) {
             if (launchDueAt != Long.MIN_VALUE && launchDueAt <= t) {
-                hp.onLaunched(launchDueAt);
+                if (alarmStart) hp.onAlarmLaunched();
+                else hp.onLaunched(launchDueAt);
                 launches++;
                 launchDueAt = Long.MIN_VALUE;
             }
@@ -100,6 +104,7 @@ public final class HomePressTest {
         learnModeAndReplaceHomeOff();
         neverAMessage();
         fireOs7();
+        fireOs7WithAlarmStart();
         recheckGivesWay();
         System.out.println("HomePressTest: " + (checks - failures) + "/" + checks + " passed");
         if (failures > 0) System.exit(1);
@@ -336,6 +341,64 @@ public final class HomePressTest {
         escape.fireOs7 = true;
         escape.press(230_000);
         check("FOS7: double press otherwise escapes", escape.press(230_600) == Outcome.ESCAPE);
+    }
+
+    /** Decides like Fire OS 8, but leaves a launcher that is still loading alone. */
+    private static void fireOs7WithAlarmStart() {
+        Tv tv = new Tv();
+        tv.alarmStart = true;
+        // Amazon home in front only matters for the slow start.
+        tv.amazonHomeInFront = true;
+        check("alarm: launch", tv.press(300_000) == Outcome.LAUNCH);
+        check("alarm: not before 100 ms", tv.launches == 0);
+        tv.at(300_100);
+        check("alarm: launched", tv.launches == 1);
+        check("alarm: no check after a second", !tv.hp.recheckArmed());
+
+        // A launcher that loads for 2.5 s. Amazon home windows come up meanwhile, the
+        // second one late, as on a slow stick.
+        check("alarm: window of the press", tv.amazonHome(300_600) == Arrival.PRESS);
+        check("alarm: loading, no check", !tv.hp.recheckArmed());
+        check("alarm: late window of the press", tv.amazonHome(301_700) == Arrival.PRESS);
+        check("alarm: still loading, no check", !tv.recheck(302_000) && !tv.recheck(302_500));
+        tv.hp.onTargetShown();
+        check("alarm: one launch", tv.launches == 1);
+
+        // Amazon home over the finished launcher: one check, one more launch.
+        check("alarm: covered", tv.amazonHome(303_000) == Arrival.PRESS);
+        check("alarm: check soon", tv.hp.recheckAt() == 303_000 + HomePress.LATE_RECHECK_MS);
+        check("alarm: check looks", tv.recheck(303_300));
+        tv.hp.onRelaunched();
+        tv.amazonHome(303_600);
+        check("alarm: never a third launch", !tv.hp.recheckArmed() && !tv.recheck(304_000));
+
+        for (long gap : new long[] {150, 400, 900, 1_000}) {
+            Tv dbl = new Tv();
+            dbl.alarmStart = true;
+            dbl.press(310_000);
+            check("alarm: double press, " + gap + " ms", dbl.press(310_000 + gap) == Outcome.ESCAPE);
+            check("alarm: its window starts nothing", dbl.amazonHome(310_600 + gap) == Arrival.PRESS
+                    && !dbl.hp.recheckArmed());
+        }
+        Tv slow = new Tv();
+        slow.alarmStart = true;
+        slow.press(320_000);
+        check("alarm: 1.2 s apart are two presses", slow.press(321_200) == Outcome.LAUNCH);
+
+        // The alarm did not fire and the direct start is held: the slow rules apply.
+        Tv failed = new Tv();
+        failed.alarmStart = true;
+        failed.press(330_000);
+        failed.at(330_100);
+        failed.hp.onRelaunched();
+        failed.hp.onTargetShown();
+        failed.amazonHome(331_500);
+        check("alarm failed: no further launch", !failed.hp.recheckArmed());
+        failed.fireOs7 = true;
+        failed.launchHeld = true;
+        failed.amazonHomeInFront = true;
+        check("alarm failed: next press", failed.press(332_000) == Outcome.LAUNCH_NOW);
+        check("alarm failed: double press", failed.press(332_500) == Outcome.HELD_BY_SYSTEM);
     }
 
     /** A key or another app after our launch: the check does not look. */

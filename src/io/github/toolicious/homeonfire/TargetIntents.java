@@ -59,6 +59,18 @@ final class TargetIntents {
     }
 
     /**
+     * The intent {@link #start} tries first, ready to be sent by somebody else, or null if
+     * the app has no launcher entry. Same parameters as there.
+     */
+    static Intent intentFor(Context ctx, String pkg, boolean asTarget, boolean homeCategory) {
+        PackageManager pm = ctx.getPackageManager();
+        Intent entry = appEntry(pm, pkg);
+        if (entry == null) return null;
+        Intent page = asTarget ? homePage(pm, pkg, entry) : null;
+        return prepare(page != null ? page : entry, homeCategory && canHandleHome(pm, pkg));
+    }
+
+    /**
      * Starts {@code pkg} as a new task.
      *
      * @param asTarget the app is the target launcher, so its home page goes first. If

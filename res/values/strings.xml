@@ -30,13 +30,15 @@
     <string name="switch_accessibility_tip">Required for everything else in this app to work. This permission has to be granted only once via adb:\nadb shell pm grant io.github.toolicious.homeonfire android.permission.WRITE_SECURE_SETTINGS\nFrom a phone shell app there is no adb: run just the pm grant part, without the adb shell prefix.</string>
     <string name="switch_hijack">Replace ⌂ Home button</string>
     <string name="switch_hijack_tip">⌂ Home opens your target app instead of the Amazon home screen.\nTo get to the Amazon home screen, press ⌂ Home twice within a second or hold it.\nOn the Amazon home screen, press ↩ Back or ◉ OK on the highlighted Home icon to open the target app.</string>
-    <string name="switch_hijack_tip_fos7">⌂ Home opens your target app instead of the Amazon home screen.\nOn Fire OS 7 the system holds a Home press for up to 5 seconds; a loading animation covers the wait. A mapped launcher button that sends its own key code opens instantly instead.\nTo get to the Amazon home screen, hold ⌂ Home.\nOn the Amazon home screen, press ↩ Back or ◉ OK on the highlighted Home icon to open the target app.</string>
-    <!-- Fire OS 7 only: what covers Amazon home during the ~5 s Home delay
+    <string name="switch_hijack_tip_fos7">⌂ Home opens your target app instead of the Amazon home screen.\nFire OS 7 holds apps back for up to 5 seconds after ⌂ Home. Home on Fire gets around that with a system alarm. If that fails, a loading animation covers the wait.\nTo get to the Amazon home screen, press ⌂ Home twice within a second or hold it.\nOn the Amazon home screen, press ↩ Back or ◉ OK on the highlighted Home icon to open the target app.</string>
+    <!-- Fire OS 7 without the alarm start: no WRITE_SECURE_SETTINGS, or the old Home method. -->
+    <string name="switch_hijack_tip_fos7_slow">⌂ Home opens your target app instead of the Amazon home screen.\nOn Fire OS 7 the system holds a Home press for up to 5 seconds; a loading animation covers the wait. A mapped launcher button that sends its own key code opens instantly instead.\nTo get to the Amazon home screen, hold ⌂ Home.\nOn the Amazon home screen, press ↩ Back or ◉ OK on the highlighted Home icon to open the target app.</string>
+    <!-- Fire OS 7 only: what covers Amazon home while the launcher is held back
          (shown on the right of the Replace Home row). -->
     <string name="mask_cover_label">Loading screen:</string>
     <string name="mask_cover_animation">Animation</string>
     <string name="mask_cover_black">Black screen</string>
-    <string name="mask_cover_tip">On Fire OS 7 the system holds a ⌂ Home press for up to 5 seconds. This chooses what covers Amazon home during the wait. Animation plays a short loading scene. Black screen shows a plain black screen with a loading message. Fire OS 8 has no delay, so nothing is shown. Hold ◉ OK to preview the current choice.</string>
+    <string name="mask_cover_tip">Fire OS 7 can hold your launcher back for up to 5 seconds after ⌂ Home. This chooses what covers Amazon home during the wait. Animation plays a short loading scene. Black screen shows a plain black screen with a loading message. Fire OS 8 has no delay, so nothing is shown. Hold ◉ OK to preview the current choice.</string>
 
     <!-- Escape gestures, shown as a sub-row under Replace Home. Both default to on. -->
     <string name="escape_label">Escape to Amazon home:</string>
@@ -54,13 +56,14 @@
     <string name="switch_keys_tip">Turn this on if the volume only changes by one step when you hold the button, or if an app loses its sound. Home on Fire then reads the remote only in your launcher and on Amazon\'s own screens. Mapped color, number and media buttons stop working in other apps.</string>
     <string name="switch_old_home">Use the old Home method</string>
     <string name="switch_old_home_tip">Turn this on if ⌂ Home opens your launcher at the wrong moment or stops working. Home on Fire then waits for the Amazon home screen, like it did in 1.5.2. ⌂ Home reacts slower that way.</string>
+    <!-- Follows the tip above on Fire OS 7. -->
+    <string name="switch_old_home_tip_fos7">Your launcher can take up to 5 seconds again.</string>
     <!-- Instant launcher shortcuts: reach the target without going through the
-         Home button, so on Fire OS 7 they skip the app-switch delay. -->
+         Home button. -->
     <string name="launch_key_label">Map custom buttons</string>
     <string name="launch_key_launcher_label">Launcher:</string>
     <string name="launch_key_amazon_label">Amazon home:</string>
     <string name="launch_key_tip">Map spare remote buttons: one for your target launcher, one for the Amazon home screen, Custom for any number of further apps. Buttons with their own key code (● ● ● ●, numbers, channel, subtitles, teletext, ⏪ ⏵ ⏩) switch instantly. Buttons that open an app (⊞ Apps, 📺 Live TV, Netflix) can only be redirected, which is slightly slower and may flash briefly.</string>
-    <string name="launch_key_tip_fos7">Map spare remote buttons: one for your target launcher, one for the Amazon home screen, Custom for any number of further apps. Buttons with their own key code (● ● ● ●, numbers, channel, subtitles, teletext, ⏪ ⏵ ⏩) switch instantly, unlike ⌂ Home which Fire OS 7 holds for up to 5 seconds. Buttons that open an app (⊞ Apps, 📺 Live TV, Netflix) can only be redirected, which is slightly slower and may flash briefly.</string>
     <string name="launch_key_launcher_box_tip">Press ◉ OK to bind a remote button that opens your target launcher directly (↩ Back cancels); hold ◉ OK to reset.</string>
     <string name="launch_key_amazon_box_tip">Press ◉ OK to bind a remote button that jumps to the Amazon home screen (↩ Back cancels); hold ◉ OK to reset.</string>
     <string name="launch_key_none">None</string>

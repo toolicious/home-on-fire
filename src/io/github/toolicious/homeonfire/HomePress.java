@@ -15,12 +15,14 @@ package io.github.toolicious.homeonfire;
  *
  * Without any message since the service started, everything stays as before
  * ({@link Arrival#LEGACY}). Once one came, a press is decided here from the message:
- *  - Fire OS 8: the target starts {@link #LAUNCH_DELAY_MS} after the message, without
- *    waiting for Amazon home. The Amazon home windows of that press then start nothing.
- *    One check {@link #RECHECK_MS} after our launch starts it once more if Amazon home
- *    still ended up in front.
- *  - Fire OS 7: the system holds the launch anyway, so it still starts when Amazon home
- *    comes up, or right away if Amazon home is already in front.
+ *  - Fire OS 8, and Fire OS 7 with the alarm start ({@link AlarmStarter}): the target
+ *    starts {@link #LAUNCH_DELAY_MS} after the message, without waiting for Amazon home.
+ *    The Amazon home windows of that press then start nothing. One check
+ *    {@link #RECHECK_MS} after our launch starts it once more if Amazon home still ended
+ *    up in front. After an alarm start that check waits until the target showed a window,
+ *    and {@link AlarmLaunch} covers the time before that.
+ *  - Fire OS 7 without the alarm start: the system holds the launch anyway, so it still
+ *    starts when Amazon home comes up, or right away if Amazon home is already in front.
  *  - A second press at most {@link #DOUBLE_MS} after the first, from message to message,
  *    is the double-press escape. The press after that counts as a single one again.
  *  - Our own GLOBAL_ACTION_HOME sends the same message; the first one after it is ours.
@@ -46,15 +48,15 @@ final class HomePress {
     enum Outcome {
         /** Not a real press. */
         NONE,
-        /** Fire OS 8: start the target {@link #LAUNCH_DELAY_MS} after the message. */
+        /** Start the target {@link #LAUNCH_DELAY_MS} after the message. */
         LAUNCH,
-        /** Fire OS 7, Amazon home already in front: start the target now, masked. */
+        /** Slow start, Amazon home already in front: start the target now, masked. */
         LAUNCH_NOW,
-        /** Fire OS 7: start the target when Amazon home comes up, as before. */
+        /** Slow start: start the target when Amazon home comes up, as before. */
         AWAIT_WINDOW,
         /** Double press: stay on Amazon home. */
         ESCAPE,
-        /** Fire OS 7, double press while the system still holds our launch: leave it. */
+        /** Slow start, double press while the system still holds our launch: leave it. */
         HELD_BY_SYSTEM,
         /** Replace Home is off or no target is set. */
         OFF,
@@ -68,7 +70,7 @@ final class HomePress {
         LEGACY,
         /** It belongs to a press that is already taken care of. */
         PRESS,
-        /** Fire OS 7: the window the press waited for. Start the target now. */
+        /** Slow start: the window the press waited for. Start the target now. */
         PRESS_LAUNCH,
         /** The device sends messages, and none came for this window. */
         NO_MESSAGE,
@@ -85,7 +87,7 @@ final class HomePress {
     }
 
     /**
-     * From the message to our launch on Fire OS 8. Amazon home was started at most 85 ms
+     * From the message to our launch. On Fire OS 8, Amazon home was started at most 85 ms
      * after the message (34 presses on 2026-12-30), and a launch after its start lands on
      * top of it.
      */
@@ -123,6 +125,8 @@ final class HomePress {
     /** Our launch for that press, and the one check that may start it again. */
     private boolean launched;
     private boolean relaunched;
+    /** It went out through an alarm, and the target has not shown a window since. */
+    private boolean targetLoading;
     private long recheckAt = NEVER;
 
     /** Whether a real press came since the service started. */
@@ -160,25 +164,28 @@ final class HomePress {
      * Decides a real press and takes over its Amazon home windows.
      *
      * @param held           a button is being learned, or the redirect is on hold
-     * @param amazonHomeInFront the last window was Amazon home (Fire OS 7 only)
-     * @param launchHeld     the system still holds our last launch (Fire OS 7 only)
+     * @param slowStart      Fire OS 7 holds a launch after Home, because the alarm start
+     *                       is not available. The next two only matter then
+     * @param amazonHomeInFront the last window was Amazon home
+     * @param launchHeld     the system still holds our last launch
      */
     Outcome decide(Kind kind, boolean hijackOn, boolean hasTarget, boolean held,
-                   boolean fireOs7, boolean amazonHomeInFront, boolean launchHeld, long now) {
+                   boolean slowStart, boolean amazonHomeInFront, boolean launchHeld, long now) {
         if (kind != Kind.SINGLE && kind != Kind.DOUBLE) return Outcome.NONE;
         pressAt = now;
         owns = false;
         awaitingWindow = false;
         launched = false;
         relaunched = false;
+        targetLoading = false;
         recheckAt = NEVER;
         if (held) return Outcome.LEFT_ALONE;
         if (!hijackOn || !hasTarget) return Outcome.OFF;
         owns = true;
         if (kind == Kind.DOUBLE) {
-            return fireOs7 && launchHeld ? Outcome.HELD_BY_SYSTEM : Outcome.ESCAPE;
+            return slowStart && launchHeld ? Outcome.HELD_BY_SYSTEM : Outcome.ESCAPE;
         }
-        if (!fireOs7) return Outcome.LAUNCH;
+        if (!slowStart) return Outcome.LAUNCH;
         if (amazonHomeInFront) return Outcome.LAUNCH_NOW;
         awaitingWindow = true;
         return Outcome.AWAIT_WINDOW;
@@ -190,6 +197,23 @@ final class HomePress {
         launched = true;
         awaitingWindow = false;
         recheckAt = now + RECHECK_MS;
+    }
+
+    /**
+     * The same after an alarm start (Fire OS 7). No check yet: a launcher that takes longer
+     * than a second to load would get a second start on top of the first one.
+     */
+    void onAlarmLaunched() {
+        if (!owns) return;
+        launched = true;
+        awaitingWindow = false;
+        targetLoading = true;
+        recheckAt = NEVER;
+    }
+
+    /** The target showed its own window. An Amazon home window after that covers it. */
+    void onTargetShown() {
+        targetLoading = false;
     }
 
     /** Whether a check is armed. */
@@ -228,7 +252,8 @@ final class HomePress {
             return Arrival.PRESS_LAUNCH;
         }
         // A window this late can come after the check already looked, so look again.
-        if (launched && !relaunched && (recheckAt == NEVER || recheckAt < now + LATE_RECHECK_MS)) {
+        if (launched && !relaunched && !targetLoading
+                && (recheckAt == NEVER || recheckAt < now + LATE_RECHECK_MS)) {
             recheckAt = now + LATE_RECHECK_MS;
         }
         return Arrival.PRESS;
