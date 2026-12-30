@@ -161,6 +161,30 @@ Get-ChildItem -Recurse -Filter *.class "$BuildDir\classes" -ErrorAction Silently
     "@$sourcesFile"
 if ($LASTEXITCODE -ne 0) { throw "javac failed." }
 
+# --- Logic tests ---------------------------------------------------------
+# Plain-Java checks under test/ for logic that needs no device. They are not
+# part of the APK. Each *Test class runs against the classes just compiled,
+# and a failure stops the build.
+$TestDir = Join-Path $ProjectRoot 'test'
+if (Test-Path $TestDir) {
+    Write-Host "tests..."
+    $Java = "$JavaHome\bin\java.exe"
+    $TestClasses = "$BuildDir\test-classes"
+    New-Item -ItemType Directory -Force -Path $TestClasses | Out-Null
+    $testSources = @(Get-ChildItem -Recurse -Filter *.java $TestDir | ForEach-Object { $_.FullName })
+    & $Javac -encoding UTF-8 -source 8 -target 8 -nowarn `
+        -classpath "$BuildDir\classes" `
+        -d $TestClasses `
+        $testSources
+    if ($LASTEXITCODE -ne 0) { throw "javac (tests) failed." }
+    foreach ($file in Get-ChildItem -Recurse -Filter *Test.java $TestDir) {
+        $relative = $file.FullName.Substring($TestDir.Length + 1)
+        $testClass = ($relative -replace '\.java$', '') -replace '[\\/]', '.'
+        & $Java -cp "$BuildDir\classes;$TestClasses" $testClass
+        if ($LASTEXITCODE -ne 0) { throw "Test failed: $testClass" }
+    }
+}
+
 # --- d8 ------------------------------------------------------------------
 # Bundle classes into a jar first, then hand d8 a single input. Listing every
 # .class file on the command line overflows the Windows 8191-char limit once the

@@ -661,6 +661,13 @@ public class HijackService extends AccessibilityService {
      */
     private boolean windowCaptureUseless = false;
 
+    /** The running visit to Amazon's own UI (Settings, its menu, an escape), see {@link ShellVisit}. */
+    private final ShellVisit visit = new ShellVisit();
+
+    /** Per package, whether it has a Leanback launcher entry. Asked for every new window. */
+    private final java.util.HashMap<String, Boolean> leanbackCache =
+            new java.util.HashMap<String, Boolean>();
+
     /**
      * Allows other components (typically MainActivity) to temporarily
      * suspend the hijack. Useful right before firing an intent that
@@ -694,6 +701,7 @@ public class HijackService extends AccessibilityService {
         // windows (the android.* decor that fires mid-handoff, and our own
         // overlay) are skipped so they cannot shift the trackers either.
         String clsStr = cls != null ? cls.toString() : null;
+        boolean frontChanged = false;
         if (pkgStr != null && isRealContentClass(clsStr)
                 && (!pkgStr.equals(currentForegroundPkg)
                     || !clsStr.equals(currentForegroundCls))) {
@@ -701,6 +709,7 @@ public class HijackService extends AccessibilityService {
             previousForegroundCls = currentForegroundCls;
             currentForegroundPkg = pkgStr;
             currentForegroundCls = clsStr;
+            frontChanged = true;
         }
 
         // Learn mode (beta universal redirect): the config screen asked us to capture
@@ -739,6 +748,12 @@ public class HijackService extends AccessibilityService {
 
         boolean isAmazonHome = isAmazonHomeWindow(pkgStr, clsStr);
         onAmazonHomeActivity = isAmazonHome;
+        // Every other window that newly comes to the front moves the visit to Amazon's UI
+        // on: an app ends it, Settings opened from the target can start it. Amazon home
+        // itself is decided in handleAmazonHomeArrival.
+        if (frontChanged && !isAmazonHome && !isSystemDecorPkg(pkgStr)) {
+            onVisitWindow(pkgStr, clsStr);
+        }
         // Deliberately the regular launcher only: this gates the Home-tab bounds capture
         // for the Back/OK-on-Home-tab gesture, and the kids launcher has no such tab.
         boolean inAmazonLauncher = AMAZON_LAUNCHER.equals(pkgStr);
@@ -1003,6 +1018,11 @@ public class HijackService extends AccessibilityService {
      *  - with the Home replacement off, the boot launch is restored once and nothing
      *    else happens
      *  - a launch of the target still held by the app-switch lock (mask armed): skipped
+     *  - a visit to Amazon's UI ({@link ShellVisit}): OK in the target right before starts
+     *    one (Settings, #12) unless the target already owns the window after our own
+     *    launch; inside a visit a recent OK/Back, or a repeat of the last arrival with no
+     *    other window in between, is left alone; Back out of the Settings main page of a
+     *    visit that began in the target launches the target
      *  - arrivals from within Amazon's own home shell (launcher, settings,
      *    quicksettings, none of which expose a Leanback launcher entry) after a recent
      *    OK/Back; returning from a full Amazon app such as Prime Video still redirects
@@ -1011,7 +1031,7 @@ public class HijackService extends AccessibilityService {
      *    last hijack and this WSE: Fire OS firmware-intercepts the
      *    Home key, so anything we DO see between hijacks can only be
      *    a non-Home press; absence of a Back key implies the user
-     *    pressed Home twice)
+     *    pressed Home twice). With the escape on, this starts a visit
      *  - a late repeat event of our last launch, once the app we started (target or
      *    a mapped button's app) already owns the active window
      */
@@ -1166,6 +1186,37 @@ public class HijackService extends AccessibilityService {
             }
             return;
         }
+        // A visit to Amazon's own UI, see ShellVisit. Settings opened from the target comes
+        // through this window first (#12), with OK in the target as the last key.
+        String prevCls = previousForegroundCls;
+        boolean prevIsShell = isShellWindow(prev, prevCls);
+        boolean mayStart = true;
+        if (visit.startsVisit(prev, prevIsShell, target, lastKeyCode, lastKeyTime, now)
+                && now - lastHijackAt < LATE_HOME_EVENT_WINDOW_MS && lastLaunchedPkg != null) {
+            // A late event of our own last launch (#11) looks the same once the user has
+            // pressed OK in the target. It is told apart by the target owning the window.
+            String front = scan != null ? scan.pkg : currentForegroundPackage();
+            mayStart = !lastLaunchedPkg.equals(front);
+        }
+        ShellVisit.Decision visitDecision = visit.onAmazonHome(prev, prevCls, prevIsShell,
+                target, lastKeyCode, lastKeyTime, mayStart, now);
+        switch (visitDecision) {
+            case START:
+                Log.i(TAG, "Amazon UI visit started: " + visit.reason() + ", not a Home press");
+                return;
+            case STAY:
+                if (prefs.isVerboseLogging()) {
+                    Log.i(TAG, "Auto-hijack skipped: inside the Amazon UI visit ("
+                            + visit.reason() + ", key=" + lastKeyCode + " "
+                            + (now - lastKeyTime) + "ms ago)");
+                }
+                return;
+            case BACK_TO_ORIGIN:
+                launchTarget(target, "Back out of Amazon Settings, back to the target");
+                return;
+            default:
+                break;
+        }
         // Arrivals out of Amazon's own home shell (launcher / settings / quicksettings,
         // none of which expose a Leanback launcher entry; a full Amazon app such as Prime
         // Video does have one and redirects like any other app).
@@ -1208,6 +1259,17 @@ public class HijackService extends AccessibilityService {
                     Log.i(TAG, "Auto-hijack skipped: within " + debounce + "ms guard,"
                             + " no Back since last hijack (double-press escape "
                             + (prefs.isEscapeDoublePress() ? "on" : "off") + ")");
+                }
+                // The user stays on Amazon home, so a visit starts. Amazon home then moves
+                // its focus to the Home tab by itself, which pulled the user back into the
+                // target (TV test of 2026-11-17). A second event of the press that already
+                // redirected finds the target in front and starts nothing.
+                if (prefs.isEscapeDoublePress()) {
+                    String front = scan != null ? scan.pkg : currentForegroundPackage();
+                    if (lastLaunchedPkg == null || !lastLaunchedPkg.equals(front)) {
+                        visit.beginAtArrival(null, "double-press escape", now);
+                        Log.i(TAG, "Amazon UI visit started: double-press escape");
+                    }
                 }
                 return;
             }
@@ -1438,6 +1500,40 @@ public class HijackService extends AccessibilityService {
     }
 
     /**
+     * True for a window of Amazon's own UI (launcher screens, Settings, Quick Settings):
+     * a {@code com.amazon.} package without a Leanback launcher entry, the same split as
+     * in {@link #handleAmazonHomeArrival}. The Appstore counts as an app here, so the
+     * Apps button ends a visit like any other app would.
+     */
+    private boolean isShellWindow(String pkg, String cls) {
+        if (pkg == null || !pkg.startsWith("com.amazon.") || AMAZON_APPS_GRID.equals(pkg)) {
+            return false;
+        }
+        Boolean leanback = leanbackCache.get(pkg);
+        if (leanback == null) {
+            leanback = isLeanbackLaunchable(pkg);
+            leanbackCache.put(pkg, leanback);
+        }
+        return !leanback;
+    }
+
+    /** Hands a window that newly came to the front, other than Amazon home, to the visit. */
+    private void onVisitWindow(String pkg, String cls) {
+        ShellVisit.Kind kind = isShellWindow(pkg, cls)
+                ? ShellVisit.Kind.SHELL : ShellVisit.Kind.CONTENT;
+        String prev = previousForegroundPkg;
+        String reason = visit.reason();
+        ShellVisit.Change change = visit.onWindow(kind, prev,
+                isShellWindow(prev, previousForegroundCls), prefs.getTargetPackage(),
+                lastKeyCode, lastKeyTime, System.currentTimeMillis());
+        if (change == ShellVisit.Change.STARTED) {
+            Log.i(TAG, "Amazon UI visit started: " + visit.reason() + " (" + cls + ")");
+        } else if (change == ShellVisit.Change.ENDED) {
+            Log.i(TAG, "Amazon UI visit ended (" + reason + "): " + pkg + " came to the front");
+        }
+    }
+
+    /**
      * Sends the user to Amazon home by dispatching a system-level
      * Home press ({@code GLOBAL_ACTION_HOME}). Sets the long-press
      * bypass window so the upcoming Amazon-home WSE doesn't trigger
@@ -1458,6 +1554,8 @@ public class HijackService extends AccessibilityService {
         // a loading screen for that launch must not cover the Amazon home asked for.
         pendingButtonApp = null;
         cancelMask();
+        // The user asked for Amazon home, so the focus inference must not pull them back.
+        visit.begin(null, reason, System.currentTimeMillis());
         boolean ok = performGlobalAction(GLOBAL_ACTION_HOME);
         Log.i(TAG, reason + ". Dispatched GLOBAL_ACTION_HOME ok=" + ok);
     }
@@ -1591,6 +1689,14 @@ public class HijackService extends AccessibilityService {
         }
 
         boolean consumed = tryBackOrCenterHijack(keyCode);
+        // OK or Back inside Amazon's UI: keeps the focus inference quiet for a moment, and
+        // OK opens a visit if none runs (Amazon's menu, reached without an escape).
+        if (!consumed && event.getRepeatCount() == 0
+                && (onAmazonHomeActivity
+                    || isShellWindow(currentForegroundPkg, currentForegroundCls))
+                && visit.onShellKey(keyCode, System.currentTimeMillis())) {
+            Log.i(TAG, "Amazon UI visit started: " + visit.reason());
+        }
         // Arm the UP-swallow only for a consumed DOWN; clear otherwise so
         // a stale value (e.g. if a paired UP was ever lost) can't swallow
         // an unrelated later key's UP. The matching UP has no intervening
@@ -1717,6 +1823,10 @@ public class HijackService extends AccessibilityService {
             // window could pull the earlier app back over this one.
             if (pendingButtonApp != null && !pendingButtonApp.equals(target)) {
                 pendingButtonApp = null;
+            }
+            String visitReason = visit.reason();
+            if (visit.end()) {
+                Log.i(TAG, "Amazon UI visit ended (" + visitReason + "): launching " + target);
             }
             Log.i(TAG, reasonForLog + ". Launched " + target);
             if (withMask) armMask(target);
@@ -2324,7 +2434,10 @@ public class HijackService extends AccessibilityService {
         if (!shouldInferHomePress(wasDpadDriven)) {
             if (prefs.isVerboseLogging()) {
                 Log.i(TAG, "focus on Home tab, but inference suppressed"
-                        + " (dpadDriven=" + wasDpadDriven + ")");
+                        + " (dpadDriven=" + wasDpadDriven
+                        + (visit.suppressFocusInference(System.currentTimeMillis())
+                                ? ", Amazon UI visit: " + visit.reason() : "")
+                        + ")");
             }
             return;
         }
@@ -2345,6 +2458,8 @@ public class HijackService extends AccessibilityService {
      *    launcher focus event, so a single d-pad press attributes
      *    exactly one focus change to navigation; everything after is
      *    fair game for the home-press inference)
+     *  - a visit to Amazon's UI showed a sign within the last
+     *    {@link ShellVisit#FOCUS_QUIET_MS}
      */
     private boolean shouldInferHomePress(boolean dpadDriven) {
         if (!prefs.isHijackEnabled()) return false;
@@ -2352,6 +2467,9 @@ public class HijackService extends AccessibilityService {
         if (now < bypassUntil) return false;
         if (now - lastHijackAt < HIJACK_DEBOUNCE_MS) return false;
         if (dpadDriven) return false;
+        // Right after an escape, Settings or a move inside Amazon's UI, Amazon home moves
+        // its focus to the Home tab by itself. Later on the jump is a Home press again.
+        if (visit.suppressFocusInference(now)) return false;
         return true;
     }
 
