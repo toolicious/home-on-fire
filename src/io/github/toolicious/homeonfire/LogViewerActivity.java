@@ -143,6 +143,11 @@ public class LogViewerActivity extends Activity {
         addRow(card, "Write secure settings", wss ? "granted" : "not granted",
                 wss ? OK_GREEN : DIM);
         addRow(card, "Replace Home", prefs.isHijackEnabled() ? "on" : "off", DIM);
+        // Whether this device tells the service about Home presses (HomePress). Needed
+        // in reports from Fire OS builds we cannot test.
+        boolean announced = HijackService.homePressAnnounced();
+        addRow(card, "Home button", announced ? "announced by Fire OS" : "no message yet",
+                announced ? OK_GREEN : DIM);
         addRow(card, "Launch on boot", prefs.getLaunchOnBoot() ? "on" : "off", DIM);
         addButtonAppsRow(card);
 

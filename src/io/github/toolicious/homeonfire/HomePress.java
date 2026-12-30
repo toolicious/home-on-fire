@@ -1,0 +1,262 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 toolicious
+package io.github.toolicious.homeonfire;
+
+/**
+ * Home presses as Fire OS announces them to every open window.
+ *
+ * On a Home press the window manager tells each window to close its system dialogs, with
+ * the reason "homekey" ({@code View.onCloseSystemDialogs}, see {@link HomeKeyWindow}). On a
+ * Fire OS 8.1.8.6 TV that message came with 10 of 10 presses, 1 to 77 ms before Amazon
+ * home was started (TV test of 2026-12-30). The broadcast with the same content is kept
+ * from third-party apps by a signature permission. Before this, Home on Fire took Amazon
+ * home coming to the front as a Home press, which lags the press by 0.4 to 1.7 s and also
+ * happens without one (Back, the Apps button, Settings, an input picked).
+ *
+ * Without any message since the service started, everything stays as before
+ * ({@link Arrival#LEGACY}). Once one came, a press is decided here from the message:
+ *  - Fire OS 8: the target starts {@link #LAUNCH_DELAY_MS} after the message, without
+ *    waiting for Amazon home. The Amazon home windows of that press then start nothing.
+ *    One check {@link #RECHECK_MS} after our launch starts it once more if Amazon home
+ *    still ended up in front.
+ *  - Fire OS 7: the system holds the launch anyway, so it still starts when Amazon home
+ *    comes up, or right away if Amazon home is already in front.
+ *  - A second press at most {@link #DOUBLE_MS} after the first, from message to message,
+ *    is the double-press escape. The press after that counts as a single one again.
+ *  - Our own GLOBAL_ACTION_HOME sends the same message; the first one after it is ours.
+ *
+ * Plain Java without Android classes, so test/HomePressTest.java can drive it with a
+ * made-up clock. Times are {@code System.currentTimeMillis()} values.
+ */
+final class HomePress {
+
+    /** What a message was. */
+    enum Kind {
+        /** Another reason, such as "dream" from the screensaver. */
+        OTHER,
+        /** The message our own GLOBAL_ACTION_HOME caused. */
+        OWN,
+        /** A second message for the same press. */
+        REPEAT,
+        SINGLE,
+        DOUBLE,
+    }
+
+    /** What to do about a real press. */
+    enum Outcome {
+        /** Not a real press. */
+        NONE,
+        /** Fire OS 8: start the target {@link #LAUNCH_DELAY_MS} after the message. */
+        LAUNCH,
+        /** Fire OS 7, Amazon home already in front: start the target now, masked. */
+        LAUNCH_NOW,
+        /** Fire OS 7: start the target when Amazon home comes up, as before. */
+        AWAIT_WINDOW,
+        /** Double press: stay on Amazon home. */
+        ESCAPE,
+        /** Fire OS 7, double press while the system still holds our launch: leave it. */
+        HELD_BY_SYSTEM,
+        /** Replace Home is off or no target is set. */
+        OFF,
+        /** A button is being learned, or something asked to hold the redirect. */
+        LEFT_ALONE,
+    }
+
+    /** What an Amazon home window is. */
+    enum Arrival {
+        /** The device has sent no message yet: decide as before. */
+        LEGACY,
+        /** It belongs to a press that is already taken care of. */
+        PRESS,
+        /** Fire OS 7: the window the press waited for. Start the target now. */
+        PRESS_LAUNCH,
+        /** The device sends messages, and none came for this window. */
+        NO_MESSAGE,
+    }
+
+    /** What to do with an Amazon home window without a message, right after our launch. */
+    enum Quiet {
+        /** Decide as for any other window. */
+        CONTINUE,
+        /** A late window of our own launch, which already owns the screen (#11). */
+        LATE_EVENT,
+        /** Check again after {@link #VERIFY_MS}, and start the target once if needed. */
+        VERIFY,
+    }
+
+    /**
+     * From the message to our launch on Fire OS 8. Amazon home was started at most 85 ms
+     * after the message (34 presses on 2026-12-30), and a launch after its start lands on
+     * top of it.
+     */
+    static final long LAUNCH_DELAY_MS = 100L;
+    /** Longest gap between two messages that still makes a double press. */
+    static final long DOUBLE_MS = 1_000L;
+    /** Two messages this close are one press, in case a device sends twice. */
+    static final long REPEAT_MS = 80L;
+    /**
+     * How long after our GLOBAL_ACTION_HOME its own message may come. Measured 0.84 and
+     * 1.24 s on the TV, probably later while the remote's Home button is still held.
+     */
+    static final long OWN_ACTION_MS = 5_000L;
+    /** From our launch to the check whether Amazon home ended up in front after all. */
+    static final long RECHECK_MS = 1_000L;
+    /** A window of the press after that point moves the check to this long after it. */
+    static final long LATE_RECHECK_MS = 300L;
+    /** How long after a press an Amazon home window still belongs to it. Late ones: 4 s. */
+    static final long OWNS_MS = 5_000L;
+    /** See {@link Quiet#VERIFY}. */
+    static final long VERIFY_MS = 700L;
+
+    /** Not 0: the clock of a test can start there. */
+    private static final long NEVER = Long.MIN_VALUE / 2;
+
+    private boolean announces;
+    private long ownActionAt = NEVER;
+    private long lastPressAt = NEVER;
+    private boolean lastWasDouble;
+
+    /** The last real press, and whether its Amazon home windows belong to it. */
+    private long pressAt = NEVER;
+    private boolean owns;
+    private boolean awaitingWindow;
+    /** Our launch for that press, and the one check that may start it again. */
+    private boolean launched;
+    private boolean relaunched;
+    private long recheckAt = NEVER;
+
+    /** Whether a real press came since the service started. */
+    boolean announces() {
+        return announces;
+    }
+
+    /** Whether the last real press came less than {@code ms} ago. */
+    boolean pressWithin(long now, long ms) {
+        return now - lastPressAt < ms;
+    }
+
+    /** ms since the last real press, or -1 without one. */
+    long sinceLastPress(long now) {
+        return lastPressAt == NEVER ? -1L : now - lastPressAt;
+    }
+
+    /** A message reached the window. */
+    Kind onMessage(String reason, boolean escapeOn, long now) {
+        if (!"homekey".equals(reason)) return Kind.OTHER;
+        if (ownActionAt != NEVER) {
+            boolean ours = now - ownActionAt <= OWN_ACTION_MS;
+            ownActionAt = NEVER;
+            if (ours) return Kind.OWN;
+        }
+        if (now - lastPressAt < REPEAT_MS) return Kind.REPEAT;
+        announces = true;
+        boolean isDouble = escapeOn && !lastWasDouble && now - lastPressAt <= DOUBLE_MS;
+        lastWasDouble = isDouble;
+        lastPressAt = now;
+        return isDouble ? Kind.DOUBLE : Kind.SINGLE;
+    }
+
+    /**
+     * Decides a real press and takes over its Amazon home windows.
+     *
+     * @param held           a button is being learned, or the redirect is on hold
+     * @param amazonHomeInFront the last window was Amazon home (Fire OS 7 only)
+     * @param launchHeld     the system still holds our last launch (Fire OS 7 only)
+     */
+    Outcome decide(Kind kind, boolean hijackOn, boolean hasTarget, boolean held,
+                   boolean fireOs7, boolean amazonHomeInFront, boolean launchHeld, long now) {
+        if (kind != Kind.SINGLE && kind != Kind.DOUBLE) return Outcome.NONE;
+        pressAt = now;
+        owns = false;
+        awaitingWindow = false;
+        launched = false;
+        relaunched = false;
+        recheckAt = NEVER;
+        if (held) return Outcome.LEFT_ALONE;
+        if (!hijackOn || !hasTarget) return Outcome.OFF;
+        owns = true;
+        if (kind == Kind.DOUBLE) {
+            return fireOs7 && launchHeld ? Outcome.HELD_BY_SYSTEM : Outcome.ESCAPE;
+        }
+        if (!fireOs7) return Outcome.LAUNCH;
+        if (amazonHomeInFront) return Outcome.LAUNCH_NOW;
+        awaitingWindow = true;
+        return Outcome.AWAIT_WINDOW;
+    }
+
+    /** Our launch for the current press went out. Arms the one check after it. */
+    void onLaunched(long now) {
+        if (!owns) return;
+        launched = true;
+        awaitingWindow = false;
+        recheckAt = now + RECHECK_MS;
+    }
+
+    /** Whether a check is armed. */
+    boolean recheckArmed() {
+        return recheckAt != NEVER;
+    }
+
+    /** When the armed check is due. */
+    long recheckAt() {
+        return recheckAt;
+    }
+
+    /**
+     * Whether the check may look now. Too early (a late window moved it) leaves it armed,
+     * so the caller posts it again. Otherwise it is used up; a later window of the press
+     * can arm it once more.
+     */
+    boolean takeRecheck(long now) {
+        if (recheckAt == NEVER || now < recheckAt) return false;
+        recheckAt = NEVER;
+        return owns && launched && !relaunched;
+    }
+
+    /** The check started the target again. It never does so twice for one press. */
+    void onRelaunched() {
+        relaunched = true;
+        recheckAt = NEVER;
+    }
+
+    /** Amazon home came to the front. */
+    Arrival onAmazonHome(long now) {
+        if (!announces) return Arrival.LEGACY;
+        if (!owns || now - pressAt > OWNS_MS) return Arrival.NO_MESSAGE;
+        if (awaitingWindow) {
+            awaitingWindow = false;
+            return Arrival.PRESS_LAUNCH;
+        }
+        // A window this late can come after the check already looked, so look again.
+        if (launched && !relaunched && (recheckAt == NEVER || recheckAt < now + LATE_RECHECK_MS)) {
+            recheckAt = now + LATE_RECHECK_MS;
+        }
+        return Arrival.PRESS;
+    }
+
+    /** A key went down: whatever Amazon home shows up next comes from that, not the press. */
+    void onKey() {
+        owns = false;
+    }
+
+    /** An app other than the target and Amazon home came to the front. */
+    void onOtherApp() {
+        owns = false;
+    }
+
+    /** We sent GLOBAL_ACTION_HOME. Its message is ours, and the user wants Amazon home. */
+    void onOwnHomeAction(long now) {
+        ownActionAt = now;
+        owns = false;
+    }
+
+    /**
+     * An Amazon home window without a message, {@code sinceLaunch} ms after one of our
+     * launches. Inside the first second and without a Back it used to count as the second
+     * press of a double press; with messages it never does.
+     */
+    static Quiet noMessageArrival(long sinceLaunch, boolean maybeBack, boolean launchedInFront) {
+        if (sinceLaunch >= DoublePress.GUARD_MS || maybeBack) return Quiet.CONTINUE;
+        return launchedInFront ? Quiet.LATE_EVENT : Quiet.VERIFY;
+    }
+}

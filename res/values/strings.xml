@@ -29,8 +29,8 @@
     <string name="switch_accessibility">Accessibility service (required)</string>
     <string name="switch_accessibility_tip">Required for everything else in this app to work. This permission has to be granted only once via adb:\nadb shell pm grant io.github.toolicious.homeonfire android.permission.WRITE_SECURE_SETTINGS\nFrom a phone shell app there is no adb: run just the pm grant part, without the adb shell prefix.</string>
     <string name="switch_hijack">Replace ⌂ Home button</string>
-    <string name="switch_hijack_tip">⌂ Home opens your target app instead of the Amazon home screen.\nTo get to the Amazon home screen, hold ⌂ Home, or press it again as soon as your launcher shows up.\nOn the Amazon home screen, press ↩ Back or ◉ OK on the highlighted Home icon to open the target app.</string>
-    <string name="switch_hijack_tip_fos7">⌂ Home opens your target app instead of the Amazon home screen.\nOn Fire OS 7 the system holds a Home press for up to 5 seconds; a loading animation covers the wait. A mapped launcher button that sends its own key code opens instantly instead.\nTo get to the Amazon home screen, hold ⌂ Home, or press it again as soon as your launcher shows up.\nOn the Amazon home screen, press ↩ Back or ◉ OK on the highlighted Home icon to open the target app.</string>
+    <string name="switch_hijack_tip">⌂ Home opens your target app instead of the Amazon home screen.\nTo get to the Amazon home screen, press ⌂ Home twice within a second or hold it.\nOn the Amazon home screen, press ↩ Back or ◉ OK on the highlighted Home icon to open the target app.</string>
+    <string name="switch_hijack_tip_fos7">⌂ Home opens your target app instead of the Amazon home screen.\nOn Fire OS 7 the system holds a Home press for up to 5 seconds; a loading animation covers the wait. A mapped launcher button that sends its own key code opens instantly instead.\nTo get to the Amazon home screen, hold ⌂ Home.\nOn the Amazon home screen, press ↩ Back or ◉ OK on the highlighted Home icon to open the target app.</string>
     <!-- Fire OS 7 only: what covers Amazon home during the ~5 s Home delay
          (shown on the right of the Replace Home row). -->
     <string name="mask_cover_label">Loading screen:</string>
@@ -43,7 +43,8 @@
     <string name="escape_long_label">Long-press</string>
     <string name="escape_double_label">Double-press</string>
     <string name="escape_long_box_tip">Hold ⌂ Home to switch between your launcher and the Amazon home screen. Turn this off if you would rather see the panel that a long press opens, with its profile, sleep and mirroring tiles. Some remotes have a settings button that opens the very same panel, and Home on Fire cannot tell the two apart, so turning this off also stops that button from switching launchers. Press ◉ OK to switch it on or off.</string>
-    <string name="escape_double_box_tip">Press ⌂ Home again as soon as your launcher shows up to get to the Amazon home screen. Turn this off if you often press ⌂ Home repeatedly and end up on Amazon home by accident. Press ◉ OK to switch it on or off.</string>
+    <string name="escape_double_box_tip">Press ⌂ Home twice within a second to stay on the Amazon home screen instead of being sent back to your launcher. Turn this off if you often press ⌂ Home repeatedly and end up on Amazon home by accident. Press ◉ OK to switch it on or off.</string>
+    <string name="escape_double_box_tip_fos7">Press ⌂ Home twice within a second to stay on the Amazon home screen instead of being sent back to your launcher. On Fire OS 7 this only works when your launcher opens right away. Turn this off if you often press ⌂ Home repeatedly and end up on Amazon home by accident. Press ◉ OK to switch it on or off.</string>
 
     <string name="switch_boot">Launch on boot</string>
     <string name="switch_boot_tip">Open the target app automatically when the device boots or wakes from standby.</string>
@@ -110,7 +111,7 @@
 
     <!-- Log viewer: round button in the verbose row + the full-screen view it opens. -->
     <string name="log_button_desc">Show diagnostic log</string>
-    <string name="log_button_tip">Open a full-screen diagnostic view (Fire OS, accessibility status, target, recent log) you can photograph and share, no adb needed.</string>
+    <string name="log_button_tip">Open a full-screen diagnostic view (Fire OS, accessibility status, target, recent log) you can photograph and share, no adb needed. The option for volume or sound problems is there too.</string>
     <string name="log_viewer_title">Diagnostic log</string>
 
     <!-- Info-dialog "open device settings" link. -->

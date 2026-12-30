@@ -1,0 +1,361 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 toolicious
+package io.github.toolicious.homeonfire;
+
+import io.github.toolicious.homeonfire.HomePress.Arrival;
+import io.github.toolicious.homeonfire.HomePress.Kind;
+import io.github.toolicious.homeonfire.HomePress.Outcome;
+import io.github.toolicious.homeonfire.HomePress.Quiet;
+
+/**
+ * Plays Home presses from the TV tests of 2026-12-30 through {@link HomePress} with a
+ * made-up clock. build.ps1 runs it after javac and stops on a failure.
+ */
+public final class HomePressTest {
+
+    private static final String TARGET = "com.leanbitlab.ltvL";
+    private static final int OK = ShellVisit.KEYCODE_DPAD_CENTER;
+
+    private static int checks;
+    private static int failures;
+
+    private static void check(String name, boolean ok) {
+        checks++;
+        if (!ok) {
+            failures++;
+            System.out.println("FAIL " + name);
+        }
+    }
+
+    /**
+     * One device as HijackService drives it: a press decides at once, a LAUNCH goes out
+     * {@link HomePress#LAUNCH_DELAY_MS} later unless a newer press dropped it.
+     */
+    private static final class Tv {
+        final HomePress hp = new HomePress();
+        boolean escapeOn = true;
+        boolean hijackOn = true;
+        boolean hasTarget = true;
+        boolean held;
+        boolean fireOs7;
+        boolean amazonHomeInFront;
+        boolean launchHeld;
+        long launchDueAt = Long.MIN_VALUE;
+        int launches;
+        Kind kind;
+
+        /** Runs a press launch that is due by {@code t}. */
+        void at(long t) {
+            if (launchDueAt != Long.MIN_VALUE && launchDueAt <= t) {
+                hp.onLaunched(launchDueAt);
+                launches++;
+                launchDueAt = Long.MIN_VALUE;
+            }
+        }
+
+        Outcome press(long t) {
+            at(t);
+            kind = hp.onMessage("homekey", escapeOn, t);
+            launchDueAt = Long.MIN_VALUE;
+            Outcome o = hp.decide(kind, hijackOn, hasTarget, held, fireOs7, amazonHomeInFront,
+                    launchHeld, t);
+            if (o == Outcome.LAUNCH) launchDueAt = t + HomePress.LAUNCH_DELAY_MS;
+            if (o == Outcome.LAUNCH_NOW) launches++;
+            return o;
+        }
+
+        Arrival amazonHome(long t) {
+            at(t);
+            Arrival a = hp.onAmazonHome(t);
+            if (a == Arrival.PRESS_LAUNCH) launches++;
+            return a;
+        }
+
+        boolean recheck(long t) {
+            at(t);
+            return hp.takeRecheck(t);
+        }
+
+        /** A press long ago, so the device counts as announcing. */
+        Tv announcing() {
+            press(0);
+            at(HomePress.LAUNCH_DELAY_MS);
+            return this;
+        }
+    }
+
+    public static void main(String[] args) {
+        singlePressWithLateWindows();
+        doublePresses();
+        threePressesInARow();
+        repeatedMessage();
+        escapeOff();
+        homeOnAmazonHomeAndAppsScreen();
+        okInTargetThenHome();
+        okInTargetThenSettings();
+        appsButtonThenHome();
+        appsButtonRightAfterHome();
+        ownMessageAfterEscape();
+        launcherClosedWithoutMessage();
+        learnModeAndReplaceHomeOff();
+        neverAMessage();
+        fireOs7();
+        recheckGivesWay();
+        System.out.println("HomePressTest: " + (checks - failures) + "/" + checks + " passed");
+        if (failures > 0) System.exit(1);
+    }
+
+    /** #11: one press, Amazon home windows after 0.5 s and again a second later. */
+    private static void singlePressWithLateWindows() {
+        Tv tv = new Tv();
+        check("single: launch", tv.press(10_000) == Outcome.LAUNCH && tv.kind == Kind.SINGLE);
+        check("single: announces", tv.hp.announces());
+        check("single: first window belongs to the press", tv.amazonHome(10_600) == Arrival.PRESS);
+        check("single: one launch", tv.launches == 1);
+        check("single: check 1 s after the launch", tv.hp.recheckAt() == 11_100);
+        check("single: not before", !tv.recheck(11_000));
+        check("single: check looks", tv.recheck(11_100));
+        // The late window of #11, after the check already looked: it starts nothing, and
+        // the check looks once more 300 ms later.
+        check("single: late window belongs to the press", tv.amazonHome(11_700) == Arrival.PRESS);
+        check("single: check armed again", tv.hp.recheckAt() == 12_000);
+        check("single: check looks again", tv.recheck(12_000));
+        tv.hp.onRelaunched();
+        check("single: after a relaunch no more checks",
+                tv.amazonHome(13_000) == Arrival.PRESS && !tv.hp.recheckArmed());
+        check("single: still one launch from the press", tv.launches == 1);
+        check("single: 5 s later a window is on its own",
+                tv.amazonHome(15_001) == Arrival.NO_MESSAGE);
+    }
+
+    /** Gaps from the TV tests: 181, 437 and 450 ms got lost before, so did 183 to 990. */
+    private static void doublePresses() {
+        for (long gap : new long[]{181, 437, 450, 183, 650, 990, 1000}) {
+            Tv tv = new Tv();
+            tv.press(20_000);
+            Outcome o = tv.press(20_000 + gap);
+            check("double " + gap + " ms: escape", o == Outcome.ESCAPE && tv.kind == Kind.DOUBLE);
+            check("double " + gap + " ms: its window starts nothing",
+                    tv.amazonHome(20_000 + gap + 400) == Arrival.PRESS && !tv.hp.recheckArmed());
+            check("double " + gap + " ms: no check", !tv.recheck(20_000 + gap + 2_000));
+        }
+        // 90 ms: past the repeat filter, before the first launch went out.
+        Tv fast = new Tv();
+        fast.press(20_000);
+        check("double 90 ms: escape", fast.press(20_090) == Outcome.ESCAPE);
+        fast.at(20_200);
+        check("double 90 ms: the first launch was dropped", fast.launches == 0);
+
+        Tv two = new Tv();
+        two.press(30_000);
+        check("1186 ms: two single presses", two.press(31_186) == Outcome.LAUNCH
+                && two.kind == Kind.SINGLE);
+        Tv slow = new Tv();
+        slow.press(30_000);
+        check("1001 ms: two single presses", slow.press(31_001) == Outcome.LAUNCH);
+    }
+
+    /** The press after a double press is a single one again. */
+    private static void threePressesInARow() {
+        Tv tv = new Tv();
+        check("three: first", tv.press(40_000) == Outcome.LAUNCH);
+        check("three: second escapes", tv.press(40_400) == Outcome.ESCAPE);
+        check("three: third launches", tv.press(40_800) == Outcome.LAUNCH
+                && tv.kind == Kind.SINGLE);
+        check("three: fourth escapes again", tv.press(41_200) == Outcome.ESCAPE);
+    }
+
+    /** A device that sends twice for one press. */
+    private static void repeatedMessage() {
+        Tv tv = new Tv();
+        tv.press(50_000);
+        check("repeat: 40 ms later", tv.hp.onMessage("homekey", true, 50_040) == Kind.REPEAT);
+        check("repeat: a real second press still escapes", tv.press(50_500) == Outcome.ESCAPE);
+    }
+
+    private static void escapeOff() {
+        Tv tv = new Tv();
+        tv.escapeOn = false;
+        tv.press(60_000);
+        check("escape off: 183 ms launches again", tv.press(60_183) == Outcome.LAUNCH);
+        check("escape off: 437 ms launches again", tv.press(60_620) == Outcome.LAUNCH);
+    }
+
+    /** Point 4: Home while Amazon home or its Apps screen is already in front. */
+    private static void homeOnAmazonHomeAndAppsScreen() {
+        Tv tv = new Tv().announcing();
+        tv.amazonHomeInFront = true;
+        check("on Amazon home: launch", tv.press(70_000) == Outcome.LAUNCH);
+        // Apps screen: the window from the Apps button comes without a message.
+        tv.hp.onOtherApp();
+        check("Apps screen: window without a message",
+                tv.amazonHome(72_000) == Arrival.NO_MESSAGE);
+        check("Apps screen: Home launches", tv.press(73_000) == Outcome.LAUNCH);
+    }
+
+    /** OK in the target, Home 0.5 s later: a press, whatever the 2 s rule after OK said. */
+    private static void okInTargetThenHome() {
+        Tv tv = new Tv().announcing();
+        ShellVisit visit = new ShellVisit();
+        tv.hp.onKey();
+        check("OK then Home: launch", tv.press(80_500) == Outcome.LAUNCH);
+        check("OK then Home: the window belongs to the press",
+                tv.amazonHome(81_000) == Arrival.PRESS);
+        check("OK then Home: ShellVisit alone would have started a visit",
+                visit.startsVisit(TARGET, false, TARGET, OK, 80_000, 81_000));
+    }
+
+    /** OK in the target opens Settings through Amazon home, with no message. */
+    private static void okInTargetThenSettings() {
+        Tv tv = new Tv().announcing();
+        ShellVisit visit = new ShellVisit();
+        tv.hp.onKey();
+        check("Settings: window without a message",
+                tv.amazonHome(90_700) == Arrival.NO_MESSAGE);
+        check("Settings: visit starts", visit.onAmazonHome(TARGET, TARGET + ".MainActivity",
+                false, TARGET, OK, 90_000, true, 90_700) == ShellVisit.Decision.START);
+    }
+
+    /** Apps button, mapped or not, then Home a second later. */
+    private static void appsButtonThenHome() {
+        Tv tv = new Tv().announcing();
+        tv.hp.onOtherApp(); // the Apps grid, or the app mapped to it
+        check("Apps: hand-over without a message", tv.amazonHome(100_300) == Arrival.NO_MESSAGE);
+        check("Apps then Home: launch", tv.press(101_000) == Outcome.LAUNCH);
+        check("Apps then Home: window belongs to it", tv.amazonHome(101_500) == Arrival.PRESS);
+    }
+
+    /** Home, then the Apps button within 5 s: its window is the button's, not the press's. */
+    private static void appsButtonRightAfterHome() {
+        Tv tv = new Tv();
+        tv.press(110_000);
+        tv.hp.onOtherApp();
+        check("Home then Apps: Apps window is on its own",
+                tv.amazonHome(112_300) == Arrival.NO_MESSAGE);
+    }
+
+    /** Our GLOBAL_ACTION_HOME sends a message too, 0.84 and 1.24 s after the call. */
+    private static void ownMessageAfterEscape() {
+        Tv tv = new Tv().announcing();
+        tv.press(120_000);
+        tv.hp.onOwnHomeAction(121_000);
+        check("own: the escape ends the press", tv.amazonHome(121_300) == Arrival.NO_MESSAGE);
+        check("own: 0.84 s later", tv.hp.onMessage("homekey", true, 121_840) == Kind.OWN);
+        check("own: real press 2 s after the escape launches",
+                tv.press(123_000) == Outcome.LAUNCH && tv.kind == Kind.SINGLE);
+
+        Tv late = new Tv().announcing();
+        late.hp.onOwnHomeAction(130_000);
+        check("own: 1.24 s later", late.hp.onMessage("homekey", true, 131_240) == Kind.OWN);
+
+        Tv expired = new Tv().announcing();
+        expired.hp.onOwnHomeAction(140_000);
+        check("own: after 5 s it is a real press",
+                expired.press(145_001) == Outcome.LAUNCH);
+        // Known limit: a device that sends nothing for GLOBAL_ACTION_HOME loses the first
+        // real press in the 5 s after the escape.
+        Tv silent = new Tv().announcing();
+        silent.hp.onOwnHomeAction(150_000);
+        check("own: limit, first press within 5 s counts as ours",
+                silent.hp.onMessage("homekey", true, 153_000) == Kind.OWN);
+    }
+
+    /** 14:08:21: the launcher closed for its update, Amazon home 0.4 s after our launch. */
+    private static void launcherClosedWithoutMessage() {
+        check("closed: target not in front, look again",
+                HomePress.noMessageArrival(400, false, false) == Quiet.VERIFY);
+        check("closed: target in front, late window",
+                HomePress.noMessageArrival(400, false, true) == Quiet.LATE_EVENT);
+        check("closed: Back since our launch, as before",
+                HomePress.noMessageArrival(400, true, false) == Quiet.CONTINUE);
+        check("closed: after a second, as before",
+                HomePress.noMessageArrival(1_200, false, false) == Quiet.CONTINUE);
+    }
+
+    private static void learnModeAndReplaceHomeOff() {
+        Tv learn = new Tv().announcing();
+        int learnBefore = learn.launches;
+        learn.held = true;
+        check("learn: left alone", learn.press(160_000) == Outcome.LEFT_ALONE);
+        check("learn: its window is decided as before",
+                learn.amazonHome(160_500) == Arrival.NO_MESSAGE);
+        check("learn: nothing launched", learn.launches == learnBefore);
+
+        Tv off = new Tv().announcing();
+        int before = off.launches;
+        off.hijackOn = false;
+        check("off: nothing starts", off.press(170_000) == Outcome.OFF);
+        off.at(170_500);
+        check("off: no launch", off.launches == before);
+        check("off: window decided as before", off.amazonHome(170_600) == Arrival.NO_MESSAGE);
+
+        Tv none = new Tv().announcing();
+        none.hasTarget = false;
+        check("no target: nothing starts", none.press(180_000) == Outcome.OFF);
+    }
+
+    /** No message ever: every window is decided exactly as before. */
+    private static void neverAMessage() {
+        Tv tv = new Tv();
+        check("never: Amazon home as before", tv.amazonHome(1_000) == Arrival.LEGACY);
+        check("never: screensaver message", tv.hp.onMessage("dream", true, 2_000) == Kind.OTHER);
+        check("never: still as before", tv.amazonHome(3_000) == Arrival.LEGACY);
+        check("never: not announcing", !tv.hp.announces());
+        check("never: no check", !tv.recheck(5_000));
+    }
+
+    private static void fireOs7() {
+        Tv quiet = new Tv();
+        quiet.fireOs7 = true;
+        check("FOS7 without messages: as before", quiet.amazonHome(1_000) == Arrival.LEGACY);
+
+        Tv tv = new Tv();
+        tv.fireOs7 = true;
+        check("FOS7: waits for Amazon home", tv.press(200_000) == Outcome.AWAIT_WINDOW);
+        check("FOS7: launches on its window", tv.amazonHome(200_500) == Arrival.PRESS_LAUNCH);
+        check("FOS7: once", tv.amazonHome(201_000) == Arrival.PRESS && tv.launches == 1);
+        check("FOS7: no check after the launch", !tv.hp.recheckArmed());
+
+        Tv front = new Tv();
+        front.fireOs7 = true;
+        front.amazonHomeInFront = true;
+        check("FOS7: Amazon home in front, launch now", front.press(210_000) == Outcome.LAUNCH_NOW);
+        check("FOS7: a window after that starts nothing",
+                front.amazonHome(210_400) == Arrival.PRESS && front.launches == 1);
+
+        Tv held = new Tv();
+        held.fireOs7 = true;
+        held.press(220_000);
+        held.amazonHome(220_500);
+        held.launchHeld = true;
+        check("FOS7: double press while the launch is held",
+                held.press(220_700) == Outcome.HELD_BY_SYSTEM);
+        check("FOS7: its window starts nothing", held.amazonHome(221_000) == Arrival.PRESS);
+
+        Tv escape = new Tv();
+        escape.fireOs7 = true;
+        escape.press(230_000);
+        check("FOS7: double press otherwise escapes", escape.press(230_600) == Outcome.ESCAPE);
+    }
+
+    /** A key or another app after our launch: the check does not look. */
+    private static void recheckGivesWay() {
+        Tv key = new Tv();
+        key.press(240_000);
+        key.at(240_100);
+        key.hp.onKey();
+        check("check: key since the launch", !key.recheck(241_100));
+
+        Tv app = new Tv();
+        app.press(250_000);
+        app.at(250_100);
+        app.hp.onOtherApp();
+        check("check: another app since the launch", !app.recheck(251_100));
+
+        Tv own = new Tv();
+        own.press(260_000);
+        own.at(260_100);
+        own.hp.onOwnHomeAction(260_600);
+        check("check: escape since the launch", !own.recheck(261_100));
+    }
+}

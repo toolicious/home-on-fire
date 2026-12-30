@@ -22,12 +22,18 @@ import android.view.accessibility.AccessibilityNodeInfo;
  * Why an accessibility service: Fire OS 8 intercepts KEYCODE_HOME
  * inside FireTVKeyPolicyManager (Android's PhoneWindowManager) before
  * any user-space app sees it, and the amazon.intent.action.HOME_PRESSED
- * broadcast is signature-gated. The only observable side-effect we
- * can hook is "the Amazon launcher's home activity has become
- * foreground"; from that we launch the target on top so Amazon's home
- * only flashes for ~250 ms.
+ * and CLOSE_SYSTEM_DIALOGS broadcasts are signature-gated. What does
+ * reach us is the message every window gets on a Home press
+ * ({@link HomeKeyWindow}, decided in {@link HomePress}), and the Amazon
+ * launcher's home activity becoming foreground. From either we launch
+ * the target on top, so Amazon's home only flashes briefly.
  *
  * Hijack triggers (each described in its handler's javadoc):
+ *  - {@link #onSystemDialogsClosed}: Fire OS announced a Home press →
+ *    launch target (Fire OS 8 right away, Fire OS 7 when Amazon home
+ *    comes up). Once a device has announced one, Amazon home without a
+ *    message no longer counts as a double press, and the focus
+ *    inference below is off.
  *  - {@link #handleAmazonHomeArrival}: a fresh HomeActivity_vNext
  *    foreground transition → launch target. Suppressed for Amazon-
  *    area sub-page returns, the long-press bypass window, and
@@ -283,6 +289,7 @@ public class HijackService extends AccessibilityService {
         // reset implicitly; bypassUntil is static (so requestBypass can
         // stay a static entry point) and therefore needs an explicit clear.
         bypassUntil = 0L;
+        holdUntil = 0L;
         consumedDownKey = -1;
         cancelMask();
         schedulePrewarm();
@@ -305,10 +312,248 @@ public class HijackService extends AccessibilityService {
         keyFilter = new KeyFilter(this, prefs, mainHandler);
         keyFilter.onConnected(keyNeedForPackage(currentForegroundPkg));
         registerScreenOnReceiver();
+        homeKeyWindow = new HomeKeyWindow(this, windowManager, mainHandler,
+                new HomeKeyWindow.Listener() {
+                    @Override
+                    public void onSystemDialogsClosed(String reason, long at, long uptimeAt) {
+                        HijackService.this.onSystemDialogsClosed(reason, at, uptimeAt);
+                    }
+                });
+        homeKeyWindow.start();
         // Delayed so whatever is on screen has finished building its tree.
         mainHandler.postDelayed(new Runnable() {
             @Override public void run() { logSectionProbe(); }
         }, SECTION_PROBE_DELAY_MS);
+    }
+
+    /** Home presses as Fire OS announces them, see {@link HomePress}. */
+    private final HomePress homePress = new HomePress();
+    /** The window that hears about them, while the service is connected. */
+    private HomeKeyWindow homeKeyWindow;
+    /** The launch waiting {@link HomePress#LAUNCH_DELAY_MS} after a press. */
+    private Runnable pendingPressLaunch;
+    /** {@link #lastHijackAt} of the launch for the current press. */
+    private long pressLaunchAt = 0L;
+    /** See {@link #scheduleVerify}. */
+    private Runnable pendingVerify;
+    private long verifiedLaunchAt = 0L;
+    /** Whether "Fire OS announces Home presses" was logged since the service started. */
+    private boolean announceLogged;
+
+    /**
+     * Wall-clock deadline of a hold that a Home press does not override either, set by
+     * {@link #requestBypass} and by the learn capture. {@link #bypassUntil} on its own, as
+     * our escape to Amazon home sets it, gives way to a real press.
+     */
+    private static volatile long holdUntil = 0L;
+
+    /** How long after a Home press the wake-from-standby check leaves the launch to it. */
+    private static final long WAKE_PRESS_MS = 2_000L;
+
+    /** Log screen: whether Fire OS announced a Home press since the service started. */
+    static boolean homePressAnnounced() {
+        HijackService svc = sInstance;
+        return svc != null && svc.homePress.announces();
+    }
+
+    /** True while the config screen learns a button. */
+    private static boolean isLearning() {
+        return sLearnListener != null || sWindowLearnListener != null
+                || MainActivity.hasPendingLearn();
+    }
+
+    /**
+     * A message from {@link HomeKeyWindow}, on the main thread. {@code at} and
+     * {@code uptimeAt} say when it reached the window, which can be well before now.
+     */
+    private void onSystemDialogsClosed(String reason, long at, long uptimeAt) {
+        if (prefs == null || mainHandler == null) return;
+        boolean verbose = prefs.isVerboseLogging();
+        long gap = homePress.sinceLastPress(at);
+        HomePress.Kind kind = homePress.onMessage(reason, prefs.isEscapeDoublePress(), at);
+        if (kind == HomePress.Kind.OTHER) {
+            if (verbose) Log.i(TAG, "System dialogs closed, reason=" + reason);
+            return;
+        }
+        if (kind == HomePress.Kind.OWN) {
+            if (verbose) Log.i(TAG, "Home message from our own GLOBAL_ACTION_HOME, ignored");
+            return;
+        }
+        if (kind == HomePress.Kind.REPEAT) {
+            if (verbose) Log.i(TAG, "Home message repeated after " + gap + "ms, ignored");
+            return;
+        }
+        if (!announceLogged) {
+            announceLogged = true;
+            Log.i(TAG, "Fire OS announces Home presses");
+        }
+        // A real press. The guesses about Amazon home give way to it: a button launch in
+        // its grace window, the Apps hand-over, the boot recovery.
+        BootReceiver.cancelHomeRecovery();
+        pendingButtonApp = null;
+        if (pendingReassert != null) mainHandler.removeCallbacks(pendingReassert);
+        pendingReassert = null;
+        lastAppsGridAt = 0L;
+        // After Home the target or Amazon home is in front, and both need the keys.
+        keyFilter.onWindow(KeyFilterGate.Need.ON, "Home press");
+        cancelPressLaunch();
+
+        final String target = prefs.getTargetPackage();
+        boolean hasTarget = target != null && !target.isEmpty()
+                && !target.equals(getPackageName());
+        boolean held = at < holdUntil || isLearning();
+        boolean launchHeld = maskArmed && hasTarget && target.equals(maskTargetPkg)
+                && sinceMaskArmed() < MASK_HARD_TIMEOUT_MS;
+        HomePress.Outcome outcome = homePress.decide(kind, prefs.isHijackEnabled(), hasTarget,
+                held, MASK_SUPPORTED, onAmazonHomeActivity, launchHeld, at);
+        String second = kind == HomePress.Kind.DOUBLE ? " " + gap + "ms after the last" : "";
+        switch (outcome) {
+            case LAUNCH:
+                pendingPressLaunch = new Runnable() {
+                    @Override public void run() {
+                        pendingPressLaunch = null;
+                        launchForPress(target);
+                    }
+                };
+                mainHandler.postAtTime(pendingPressLaunch, uptimeAt + HomePress.LAUNCH_DELAY_MS);
+                break;
+            case LAUNCH_NOW:
+                launchForPress(target);
+                break;
+            case AWAIT_WINDOW:
+                if (verbose) Log.i(TAG, "Home press: launching when Amazon home comes up");
+                break;
+            case ESCAPE:
+                visit.begin(null, "double-press escape", System.currentTimeMillis());
+                Log.i(TAG, "Home press" + second + ": staying on Amazon home (double-press escape)");
+                break;
+            case HELD_BY_SYSTEM:
+                Log.i(TAG, "Home press" + second + ": our launch is still held by Fire OS");
+                break;
+            case OFF:
+                Log.i(TAG, "Home press: Replace Home is off or no target is set");
+                break;
+            case LEFT_ALONE:
+                Log.i(TAG, "Home press: a button is being learned or the redirect is on hold");
+                break;
+            default:
+                break;
+        }
+    }
+
+    /** Starts the target for a press Fire OS announced. */
+    private void launchForPress(String target) {
+        if (target == null || !prefs.isHijackEnabled()) return;
+        // Fire OS 7: the last launch is still held by the app-switch lock, and another one
+        // would only queue up behind it.
+        if (maskArmed && target.equals(maskTargetPkg) && sinceMaskArmed() < MASK_HARD_TIMEOUT_MS) {
+            if (prefs.isVerboseLogging()) {
+                Log.i(TAG, "Home press: launch of " + target + " still pending");
+            }
+            return;
+        }
+        if (!launchTarget(target, "Home press")) return;
+        homeRedirectAt = lastHijackAt;
+        // Fire OS 7 holds the launch for seconds, so a check after one second would only
+        // stack another launch behind it.
+        if (!MASK_SUPPORTED) {
+            pressLaunchAt = lastHijackAt;
+            homePress.onLaunched(lastHijackAt);
+            scheduleRecheck();
+        }
+    }
+
+    private final Runnable pressRecheck = new Runnable() {
+        @Override public void run() { recheckAfterPress(); }
+    };
+
+    /** Posts the check after a press launch for when {@link HomePress} wants it. */
+    private void scheduleRecheck() {
+        if (mainHandler == null) return;
+        mainHandler.removeCallbacks(pressRecheck);
+        if (!homePress.recheckArmed()) return;
+        long delay = homePress.recheckAt() - System.currentTimeMillis();
+        mainHandler.postDelayed(pressRecheck, Math.max(0L, delay));
+    }
+
+    /**
+     * About a second after our launch for a press: if Amazon home ended up in front after
+     * all, start the target once more. Asks for the active window only when the window
+     * events leave it open, because a node query holds up the remote while we filter keys.
+     */
+    private void recheckAfterPress() {
+        long now = System.currentTimeMillis();
+        if (!homePress.takeRecheck(now)) {
+            // Moved by a late window, or no longer wanted.
+            scheduleRecheck();
+            return;
+        }
+        if (lastHijackAt != pressLaunchAt || now < bypassUntil || now < holdUntil
+                || !prefs.isHijackEnabled()) {
+            return;
+        }
+        String target = prefs.getTargetPackage();
+        if (target == null || target.isEmpty()) return;
+        if (target.equals(currentForegroundPkg) && !onAmazonHomeActivity) return;
+        String front = currentForegroundPackage();
+        if (!isAmazonHomePackage(front)) {
+            if (prefs.isVerboseLogging()) {
+                Log.i(TAG, "Home press check: " + front + " in front, nothing to do");
+            }
+            return;
+        }
+        homePress.onRelaunched();
+        if (launchTarget(target, "Amazon home still in front " + (now - pressLaunchAt)
+                + "ms after our launch for the Home press")) {
+            homeRedirectAt = lastHijackAt;
+        }
+    }
+
+    /** Drops a press launch that has not gone out yet, and the check after one. */
+    private void cancelPressLaunch() {
+        if (mainHandler == null) return;
+        if (pendingPressLaunch != null) mainHandler.removeCallbacks(pendingPressLaunch);
+        pendingPressLaunch = null;
+        mainHandler.removeCallbacks(pressRecheck);
+    }
+
+    /**
+     * Amazon home came up without a Home message less than a second after our launch, and
+     * the app we launched is not in front. Either it is still coming up, or Amazon home
+     * covered it (the launcher closed for its update, 2026-12-30 14:08:21). Looks again
+     * after {@link HomePress#VERIFY_MS} and starts it once more if Amazon home stayed.
+     */
+    private void scheduleVerify(long sinceLaunch) {
+        if (mainHandler == null || verifiedLaunchAt == lastHijackAt) return;
+        verifiedLaunchAt = lastHijackAt;
+        final long launchAt = lastHijackAt;
+        final long keyAt = lastKeyTime;
+        final String app = lastLaunchedPkg;
+        if (pendingVerify != null) mainHandler.removeCallbacks(pendingVerify);
+        pendingVerify = new Runnable() {
+            @Override public void run() {
+                pendingVerify = null;
+                long now = System.currentTimeMillis();
+                if (app == null || lastHijackAt != launchAt || lastKeyTime != keyAt
+                        || now < bypassUntil || now < holdUntil || !prefs.isHijackEnabled()) {
+                    return;
+                }
+                if (!isAmazonHomePackage(currentForegroundPackage())) return;
+                launchTarget(app, "Amazon home came up without a Home press right after"
+                        + " our launch and stayed");
+            }
+        };
+        mainHandler.postDelayed(pendingVerify, HomePress.VERIFY_MS);
+        if (prefs.isVerboseLogging()) {
+            Log.i(TAG, "Amazon home without a Home message " + sinceLaunch
+                    + "ms after our launch, looking again in " + HomePress.VERIFY_MS + "ms");
+        }
+    }
+
+    /** For the arrival log: how long ago the last Home message came. */
+    private String homekeyAgo(long now) {
+        long since = homePress.sinceLastPress(now);
+        return since < 0 ? "none" : since + "ms ago";
     }
 
     /** Set while a screen-on receiver is registered; cleared on unbind. */
@@ -362,6 +607,8 @@ public class HijackService extends AccessibilityService {
                 // arms lastHijackAt itself, so a racing WSE / focus event
                 // is debounced.
                 if (System.currentTimeMillis() < bypassUntil) return;
+                // A Home press right before starts the target by itself.
+                if (homePress.pressWithin(System.currentTimeMillis(), WAKE_PRESS_MS)) return;
                 if (isCurrentlyOnAmazonLauncher()) {
                     launchTarget(target, "Wake from standby, Amazon home foreground");
                 }
@@ -683,6 +930,7 @@ public class HijackService extends AccessibilityService {
      */
     public static void requestBypass(long ms) {
         bypassUntil = System.currentTimeMillis() + ms;
+        holdUntil = bypassUntil;
     }
 
     @Override
@@ -723,6 +971,11 @@ public class HijackService extends AccessibilityService {
             currentForegroundCls = clsStr;
             frontChanged = true;
         }
+        if (frontChanged && !isAmazonHomePackage(pkgStr)
+                && !pkgStr.equals(prefs.getTargetPackage())) {
+            // Whatever Amazon home shows up next comes from that app, not from a Home press.
+            homePress.onOtherApp();
+        }
         if (prefs.isSkipKeysInApps()) {
             keyFilter.onWindow(keyNeedForWindow(pkgStr, clsStr), pkgStr + "/" + clsStr);
         }
@@ -743,6 +996,7 @@ public class HijackService extends AccessibilityService {
             // which would otherwise redirect us to the launcher instead of letting the
             // config screen return to the front to show the result.
             bypassUntil = System.currentTimeMillis() + LONGPRESS_REDIRECT_BYPASS_MS;
+            holdUntil = bypassUntil;
             final String learnedPkg = pkgStr;
             final String learnedCls = clsStr;
             mainHandler.post(new Runnable() {
@@ -1020,6 +1274,8 @@ public class HijackService extends AccessibilityService {
     /**
      * Auto-hijack when Amazon home appears as a fresh foreground.
      * In the order the code checks them:
+     *  - a window that belongs to a Home press Fire OS announced ({@link HomePress}): the
+     *    press already launched the target, or on Fire OS 7 launches it now
      *  - an active bypass ends a mapped button's grace window (the pending app is dropped)
      *  - inside that grace window the arrival is the button's own screen closing: the app
      *    is launched again (masked on Fire OS 7, at most twice, not while a relaunch is
@@ -1053,6 +1309,20 @@ public class HijackService extends AccessibilityService {
     private void handleAmazonHomeArrival() {
         String prev = previousForegroundPkg;
         long now = System.currentTimeMillis();
+        // A window of a press Fire OS announced. No node query before the launch.
+        HomePress.Arrival role = homePress.onAmazonHome(now);
+        if (role == HomePress.Arrival.PRESS) {
+            if (prefs.isVerboseLogging()) {
+                Log.i(TAG, "Amazon home arrival belongs to the Home press " + homekeyAgo(now));
+            }
+            scheduleRecheck();
+            return;
+        }
+        if (role == HomePress.Arrival.PRESS_LAUNCH) {
+            String t = prefs.getTargetPackage();
+            if (t != null && !t.isEmpty() && !t.equals(getPackageName())) launchForPress(t);
+            return;
+        }
         // Which screen the launcher is actually showing. Read once per arrival and reused
         // below, because it walks the node tree.
         // With verbose logging on, the same walk also collects the distinct view ids, so
@@ -1089,7 +1359,8 @@ public class HijackService extends AccessibilityService {
             // pkg is the window we actually WALKED, which is not always Amazon's: a
             // second arrival can land after our own redirect has already put the target
             // launcher in front, and then these counts describe that instead.
-            Log.i(TAG, "Amazon home arrival: section="
+            Log.i(TAG, "Amazon home arrival: homekey=" + homekeyAgo(now)
+                    + " section="
                     + sectionName(section)
                     + " appsSection=" + appsSection
                     + " appsHandover=" + appsHandover
@@ -1278,7 +1549,27 @@ public class HijackService extends AccessibilityService {
         boolean afterHomeRedirect = lastHijackAt != 0L && homeRedirectAt == lastHijackAt;
         // Keys we did not see (other app in front, issue #14) may have held a Back.
         boolean unseen = keyFilter.keysUnseenSince(lastHijackAt);
-        if (DoublePress.holdsArrival(sinceLaunch, escapeOn, afterHomeRedirect,
+        if (role == HomePress.Arrival.NO_MESSAGE) {
+            // Fire OS announces Home presses here, and none came for this window, so it is
+            // never the second press of a double press. Right after our launch it is a late
+            // window of that launch (#11) or Amazon home covering it.
+            if (sinceLaunch < DoublePress.GUARD_MS && !(backSince || unseen)) {
+                String front = scan != null ? scan.pkg : currentForegroundPackage();
+                HomePress.Quiet quiet = HomePress.noMessageArrival(sinceLaunch, false,
+                        lastLaunchedPkg != null && lastLaunchedPkg.equals(front));
+                if (quiet == HomePress.Quiet.LATE_EVENT) {
+                    if (prefs.isVerboseLogging()) {
+                        Log.i(TAG, "Auto-hijack skipped: no Home message, " + lastLaunchedPkg
+                                + " is already in front " + sinceLaunch + "ms after our launch");
+                    }
+                    return;
+                }
+                if (quiet == HomePress.Quiet.VERIFY) {
+                    scheduleVerify(sinceLaunch);
+                    return;
+                }
+            }
+        } else if (DoublePress.holdsArrival(sinceLaunch, escapeOn, afterHomeRedirect,
                 backSince, keySince, unseen)) {
             if (prefs.isVerboseLogging()) {
                 Log.i(TAG, "Auto-hijack skipped: " + sinceLaunch + "ms after our launch,"
@@ -1569,8 +1860,7 @@ public class HijackService extends AccessibilityService {
 
     /** The windows that need keys whatever their class: ON for those, else KEEP. */
     private KeyFilterGate.Need keyNeedForPackage(String pkg) {
-        if (sLearnListener != null || sWindowLearnListener != null
-                || MainActivity.hasPendingLearn()) {
+        if (isLearning()) {
             return KeyFilterGate.Need.ON;
         }
         if (pkg != null && (pkg.equals(getPackageName()) || isAmazonHomePackage(pkg)
@@ -1625,6 +1915,9 @@ public class HijackService extends AccessibilityService {
         cancelMask();
         // The user asked for Amazon home, so the focus inference must not pull them back.
         visit.begin(null, reason, System.currentTimeMillis());
+        // Its Home message is ours, and no launch for an earlier press may follow it.
+        homePress.onOwnHomeAction(System.currentTimeMillis());
+        cancelPressLaunch();
         boolean ok = performGlobalAction(GLOBAL_ACTION_HOME);
         Log.i(TAG, reason + ". Dispatched GLOBAL_ACTION_HOME ok=" + ok);
     }
@@ -1787,6 +2080,7 @@ public class HijackService extends AccessibilityService {
     private void trackKeyState(int keyCode) {
         lastKeyTime = System.currentTimeMillis();
         lastKeyCode = keyCode;
+        homePress.onKey();
         if (isDpadNavKey(keyCode)) {
             dpadDrivenFocusPending = true;
         }
@@ -2538,6 +2832,8 @@ public class HijackService extends AccessibilityService {
      */
     private boolean shouldInferHomePress(boolean dpadDriven) {
         if (!prefs.isHijackEnabled()) return false;
+        // Fire OS announces Home presses on this device, so there is nothing to infer.
+        if (homePress.announces()) return false;
         long now = System.currentTimeMillis();
         if (now < bypassUntil) return false;
         if (now - lastHijackAt < HIJACK_DEBOUNCE_MS) return false;
@@ -2735,6 +3031,10 @@ public class HijackService extends AccessibilityService {
         }
         consumedDownKey = -1;
         cancelMask();
+        if (homeKeyWindow != null) {
+            homeKeyWindow.stop();
+            homeKeyWindow = null;
+        }
         if (screenOnReceiver != null) {
             try {
                 unregisterReceiver(screenOnReceiver);

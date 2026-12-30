@@ -597,7 +597,8 @@ public class MainActivity extends Activity {
                 new BoolPref() {
                     @Override public boolean get() { return prefs.isEscapeDoublePress(); }
                     @Override public void set(boolean v) { prefs.setEscapeDoublePress(v); }
-                }, dp(2), R.string.escape_double_box_tip);
+                }, dp(2), isFos7OrOlder()
+                        ? R.string.escape_double_box_tip_fos7 : R.string.escape_double_box_tip);
 
         escapeRow = block;
         LinearLayout.LayoutParams blockLp = new LinearLayout.LayoutParams(
