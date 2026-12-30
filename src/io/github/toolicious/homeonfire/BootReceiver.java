@@ -57,6 +57,21 @@ public class BootReceiver extends BroadcastReceiver {
         if (target == null || target.isEmpty()) return;
 
         PackageManager pm = ctx.getPackageManager();
+        // BOOT_COMPLETED arrives about a minute after power-on on Fire OS 8.1.8.5, while
+        // the service is connected after about 22 s. Whoever opened an app in between
+        // keeps it. Only a user-facing app (one with a Leanback entry) counts, so
+        // Amazon's own screens shown during boot do not hold the launch back.
+        String front = HijackService.trackedFrontPackage();
+        if (target.equals(front)) {
+            Log.i(HijackService.TAG, "Boot: target already in front");
+            return;
+        }
+        if (front != null && !HijackService.isAmazonHomePackage(front)
+                && pm.getLeanbackLaunchIntentForPackage(front) != null) {
+            Log.i(HijackService.TAG, "Boot: " + front + " is in front, skipping the boot launch");
+            return;
+        }
+
         Intent launch = pm.getLeanbackLaunchIntentForPackage(target);
         if (launch == null) launch = pm.getLaunchIntentForPackage(target);
         if (launch == null) {

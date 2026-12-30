@@ -220,6 +220,21 @@ public class HijackService extends AccessibilityService {
      */
     private static volatile HijackService sInstance;
 
+    /**
+     * The app the service last saw in front, or null while the service is not connected
+     * or has not seen one yet. Only real content windows count (see the foreground
+     * tracking in onAccessibilityEvent), so framework decor shown during boot does not.
+     */
+    static String trackedFrontPackage() {
+        HijackService svc = sInstance;
+        return svc != null ? svc.currentForegroundPkg : null;
+    }
+
+    /** True for the package of either Amazon home surface. */
+    static boolean isAmazonHomePackage(String pkg) {
+        return AMAZON_LAUNCHER.equals(pkg) || KIDS_LAUNCHER.equals(pkg);
+    }
+
     /** How long we suppress our own hijack after a long-press redirect. */
     private static final long LONGPRESS_REDIRECT_BYPASS_MS = 5_000L;
 
