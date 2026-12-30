@@ -186,6 +186,17 @@ public class HijackService extends AccessibilityService {
      */
     private static final String AMAZON_APPS_GRID = "com.amazon.venezia";
 
+    /**
+     * Amazon's input switching (issue #13, TCL with Fire OS 14). An input picked on Amazon
+     * home runs {@code StartAmazonInputActivity} in the first package, hands back to
+     * {@code HomeActivity_vNext}, then shows {@code .player.PassthroughPlayerActivity}, the
+     * HDMI picture, in that same package. Apps cannot switch inputs themselves
+     * ({@code Permission Denial}), so Home on Fire has to stay out of that flow. Names from
+     * DesignMike's patch in #13.
+     */
+    private static final String INPUT_PREFERENCE_PKG = "com.amazon.tv.inputpreference.service";
+    private static final String INPUT_SWITCH_PKG = "com.amazon.android.amazoninputswitch";
+
     /** Callback the config screen registers to learn an assignable remote key. */
     public interface KeyLearnListener {
         void onKeyLearned(int keyCode);
@@ -1018,11 +1029,12 @@ public class HijackService extends AccessibilityService {
      *  - with the Home replacement off, the boot launch is restored once and nothing
      *    else happens
      *  - a launch of the target still held by the app-switch lock (mask armed): skipped
-     *  - a visit to Amazon's UI ({@link ShellVisit}): OK in the target right before starts
-     *    one (Settings, #12) unless the target already owns the window after our own
-     *    launch; inside a visit a recent OK/Back, or a repeat of the last arrival with no
-     *    other window in between, is left alone; Back out of the Settings main page of a
-     *    visit that began in the target launches the target
+     *  - a visit to Amazon's UI ({@link ShellVisit}): OK in the target or the Input key in
+     *    any app right before starts one (Settings #12, inputs #13) unless the target
+     *    already owns the window after our own launch; inside a visit a recent
+     *    OK/Back/Input, or a repeat of the last arrival with no other window in between,
+     *    is left alone; so is Amazon home right after the HDMI picture came up; Back out
+     *    of the Settings main page of a visit that began in the target launches the target
      *  - arrivals from within Amazon's own home shell (launcher, settings,
      *    quicksettings, none of which expose a Leanback launcher entry) after a recent
      *    OK/Back; returning from a full Amazon app such as Prime Video still redirects
@@ -1214,6 +1226,11 @@ public class HijackService extends AccessibilityService {
             case BACK_TO_ORIGIN:
                 launchTarget(target, "Back out of Amazon Settings, back to the target");
                 return;
+            case TAIL:
+                if (prefs.isVerboseLogging()) {
+                    Log.i(TAG, "Auto-hijack skipped: Amazon home right after the HDMI picture");
+                }
+                return;
             default:
                 break;
         }
@@ -1228,8 +1245,10 @@ public class HijackService extends AccessibilityService {
         // is what identifies a Home press, and Home has to reach the target from inside
         // Amazon's settings just like it does everywhere else. D-pad keys deliberately do
         // not count: navigating to an entry and then pressing Home is still a Home press.
+        // The HDMI picture lives in an Amazon package too, but it shows another device, and
+        // OK there goes to that device (#13).
         if (prev != null && prev.startsWith("com.amazon.") && !isLeanbackLaunchable(prev)
-                && isRecentShellNavKey(now)) {
+                && !ShellVisit.isPassthroughClass(prevCls) && isRecentShellNavKey(now)) {
             if (prefs.isVerboseLogging()) {
                 Log.i(TAG, "Auto-hijack skipped: deliberate move inside the Amazon shell"
                         + " (prev=" + prev + " key=" + lastKeyCode
@@ -1503,12 +1522,15 @@ public class HijackService extends AccessibilityService {
      * True for a window of Amazon's own UI (launcher screens, Settings, Quick Settings):
      * a {@code com.amazon.} package without a Leanback launcher entry, the same split as
      * in {@link #handleAmazonHomeArrival}. The Appstore counts as an app here, so the
-     * Apps button ends a visit like any other app would.
+     * Apps button ends a visit like any other app would. So does the HDMI picture, which
+     * shares its package with the input switch screens (#13).
      */
     private boolean isShellWindow(String pkg, String cls) {
-        if (pkg == null || !pkg.startsWith("com.amazon.") || AMAZON_APPS_GRID.equals(pkg)) {
+        if (pkg == null || !pkg.startsWith("com.amazon.") || AMAZON_APPS_GRID.equals(pkg)
+                || ShellVisit.isPassthroughClass(cls)) {
             return false;
         }
+        if (INPUT_PREFERENCE_PKG.equals(pkg) || INPUT_SWITCH_PKG.equals(pkg)) return true;
         Boolean leanback = leanbackCache.get(pkg);
         if (leanback == null) {
             leanback = isLeanbackLaunchable(pkg);
@@ -1519,8 +1541,8 @@ public class HijackService extends AccessibilityService {
 
     /** Hands a window that newly came to the front, other than Amazon home, to the visit. */
     private void onVisitWindow(String pkg, String cls) {
-        ShellVisit.Kind kind = isShellWindow(pkg, cls)
-                ? ShellVisit.Kind.SHELL : ShellVisit.Kind.CONTENT;
+        ShellVisit.Kind kind = ShellVisit.isPassthroughClass(cls) ? ShellVisit.Kind.PASSTHROUGH
+                : isShellWindow(pkg, cls) ? ShellVisit.Kind.SHELL : ShellVisit.Kind.CONTENT;
         String prev = previousForegroundPkg;
         String reason = visit.reason();
         ShellVisit.Change change = visit.onWindow(kind, prev,
@@ -1689,8 +1711,10 @@ public class HijackService extends AccessibilityService {
         }
 
         boolean consumed = tryBackOrCenterHijack(keyCode);
-        // OK or Back inside Amazon's UI: keeps the focus inference quiet for a moment, and
-        // OK opens a visit if none runs (Amazon's menu, reached without an escape).
+        // OK, Back or Input inside Amazon's UI: keeps the focus inference quiet for a moment,
+        // and OK or Input opens a visit if none runs (Amazon's menu, reached without an
+        // escape). The Input key in an app is only seen while this service reads the keys
+        // of the app in front, see ShellVisit.isInputKey.
         if (!consumed && event.getRepeatCount() == 0
                 && (onAmazonHomeActivity
                     || isShellWindow(currentForegroundPkg, currentForegroundCls))

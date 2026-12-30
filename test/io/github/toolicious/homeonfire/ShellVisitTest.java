@@ -19,10 +19,18 @@ public final class ShellVisitTest {
     private static final String SETTINGS_PKG = "com.amazon.tv.settings.v2";
     private static final String SETTINGS_SUBPAGE = "com.amazon.tv.settings.v2.tv.device.DeviceActivity";
     private static final String NETFLIX = "com.netflix.ninja";
+    private static final String NETFLIX_CLS = "com.netflix.ninja.MainActivity";
+    private static final String INPUTS = "com.amazon.tv.inputpreference.service";
+    private static final String START_INPUT =
+            "com.amazon.tv.inputpreference.service.StartAmazonInputActivity";
+    private static final String HDMI_PICTURE =
+            "com.amazon.tv.inputpreference.service.player.PassthroughPlayerActivity";
 
     private static final int OK = ShellVisit.KEYCODE_DPAD_CENTER;
     private static final int BACK = ShellVisit.KEYCODE_BACK;
     private static final int DPAD_DOWN = 20;
+    private static final int INPUT = ShellVisit.KEYCODE_TV_INPUT;
+    private static final int HDMI_1 = ShellVisit.KEYCODE_TV_INPUT_HDMI_1;
 
     private static int checks;
     private static int failures;
@@ -43,12 +51,13 @@ public final class ShellVisitTest {
             curCls = cls;
         }
 
-        static boolean isShell(String pkg) {
-            return pkg != null && pkg.startsWith("com.amazon.tv.");
+        static boolean isShell(String pkg, String cls) {
+            return pkg != null && pkg.startsWith("com.amazon.tv.")
+                    && !ShellVisit.isPassthroughClass(cls);
         }
 
         boolean shellInFront() {
-            return isShell(curPkg);
+            return isShell(curPkg, curCls);
         }
 
         void key(int code, long t) {
@@ -63,8 +72,9 @@ public final class ShellVisitTest {
             prevCls = curCls;
             curPkg = pkg;
             curCls = cls;
-            visit.onWindow(isShell(pkg) ? Kind.SHELL : Kind.CONTENT, prevPkg, isShell(prevPkg),
-                    TARGET, lastKey, lastKeyAt, t);
+            Kind kind = ShellVisit.isPassthroughClass(cls) ? Kind.PASSTHROUGH
+                    : isShell(pkg, cls) ? Kind.SHELL : Kind.CONTENT;
+            visit.onWindow(kind, prevPkg, isShell(prevPkg, prevCls), TARGET, lastKey, lastKeyAt, t);
         }
 
         Decision home(long t) {
@@ -78,7 +88,7 @@ public final class ShellVisitTest {
                 curPkg = LAUNCHER;
                 curCls = HOME;
             }
-            return visit.onAmazonHome(prevPkg, prevCls, isShell(prevPkg), TARGET,
+            return visit.onAmazonHome(prevPkg, prevCls, isShell(prevPkg, prevCls), TARGET,
                     lastKey, lastKeyAt, mayStart, t);
         }
 
@@ -126,6 +136,12 @@ public final class ShellVisitTest {
         appEndsVisit();
         backFromSettingsAfterEscape();
         okInAmazonUiStartsVisit();
+        inputKeyFromApp();
+        inputKeyWithoutAmazonHome();
+        inputPickedOnAmazonHome();
+        homeWhileHdmiRuns();
+        hdmiKeyFromApp();
+        inputKeyInAmazonUiStartsVisit();
 
         System.out.println("ShellVisitTest: " + (checks - failures) + "/" + checks + " passed");
         if (failures > 0) System.exit(1);
@@ -276,7 +292,7 @@ public final class ShellVisitTest {
         Tv tv = new Tv(TARGET, TARGET_CLS);
         tv.escape(5_000);
         tv.key(OK, 8_000);
-        tv.window(NETFLIX, "com.netflix.ninja.MainActivity", 8_500);
+        tv.window(NETFLIX, NETFLIX_CLS, 8_500);
         check("app ends visit", !tv.visit.isActive());
         is("home from that app", Decision.NONE, tv.home(12_000));
         Tv launched = new Tv(TARGET, TARGET_CLS);
@@ -304,5 +320,66 @@ public final class ShellVisitTest {
         check("ok in Amazon UI: no origin", tv.visit.origin() == null);
         tv.key(BACK, 6_000);
         check("back in Amazon UI: starts nothing more", tv.visit.isActive());
+    }
+
+    /** #13 case A: the Input key in an app opens the input list on Amazon home. */
+    private static void inputKeyFromApp() {
+        Tv tv = new Tv(NETFLIX, NETFLIX_CLS);
+        tv.key(INPUT, 10_000);
+        is("input key: Amazon home", Decision.START, tv.home(10_300));
+        check("input key: origin is the app", NETFLIX.equals(tv.visit.origin()));
+        tv.key(DPAD_DOWN, 12_000);
+        tv.key(OK, 15_000);
+        is("input key: hand-back after picking HDMI", Decision.STAY, tv.home(15_300));
+        tv.window(INPUTS, HDMI_PICTURE, 15_500);
+        check("input key: HDMI picture ends the visit", !tv.visit.isActive());
+        is("input key: Amazon home after the picture", Decision.TAIL, tv.home(15_700));
+    }
+
+    /** TCL with Fire OS 8.1.8.6: the input list is an overlay, Amazon home never comes. */
+    private static void inputKeyWithoutAmazonHome() {
+        Tv tv = new Tv(NETFLIX, NETFLIX_CLS);
+        tv.key(INPUT, 10_000);
+        is("input overlay: Home 3 s later", Decision.NONE, tv.home(13_000));
+    }
+
+    /** #13 case B: an input picked on Amazon home after an escape. */
+    private static void inputPickedOnAmazonHome() {
+        Tv tv = new Tv(TARGET, TARGET_CLS);
+        tv.escape(5_000);
+        tv.key(OK, 10_000);
+        tv.window(INPUTS, START_INPUT, 10_100);
+        check("input on Amazon home: switch screen keeps the visit", tv.visit.isActive());
+        is("input on Amazon home: hand-back", Decision.STAY, tv.home(10_200));
+        tv.window(INPUTS, HDMI_PICTURE, 10_400);
+        is("input on Amazon home: late hand-back", Decision.TAIL, tv.home(10_600));
+        check("input on Amazon home: visit over", !tv.visit.isActive());
+    }
+
+    /** Home while the HDMI picture runs, also right after OK for the HDMI device. */
+    private static void homeWhileHdmiRuns() {
+        Tv tv = new Tv(TARGET, TARGET_CLS);
+        tv.window(INPUTS, HDMI_PICTURE, 10_000);
+        is("hdmi: Home within the tail", Decision.TAIL, tv.home(12_000));
+        Tv later = new Tv(TARGET, TARGET_CLS);
+        later.window(INPUTS, HDMI_PICTURE, 10_000);
+        later.key(OK, 20_000);
+        is("hdmi: Home after OK on the picture", Decision.NONE, later.home(20_500));
+    }
+
+    /** An HDMI key in an app goes straight to the picture. */
+    private static void hdmiKeyFromApp() {
+        Tv tv = new Tv(NETFLIX, NETFLIX_CLS);
+        tv.key(HDMI_1, 10_000);
+        tv.window(INPUTS, HDMI_PICTURE, 10_200);
+        is("hdmi key: Amazon home behind the picture", Decision.TAIL, tv.home(10_400));
+    }
+
+    /** The Input key on Amazon home without a visit starts one. */
+    private static void inputKeyInAmazonUiStartsVisit() {
+        Tv tv = new Tv(LAUNCHER, HOME);
+        tv.key(INPUT, 5_000);
+        check("input key in Amazon UI: visit runs", tv.visit.isActive());
+        is("input key in Amazon UI: list opens", Decision.STAY, tv.home(5_300));
     }
 }

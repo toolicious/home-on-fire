@@ -10,9 +10,11 @@ package io.github.toolicious.homeonfire;
  * trips through that same window. Settings opened from an app runs
  * {@code CTSDummySettingsHandler}, then {@code HomeActivity_vNext}, then
  * {@code MainSettingsActivity} up to 2.5 s later on Fire OS 8 (issue #12). On Fire OS 7
- * the Settings tab is part of {@code HomeActivity_vNext} itself. A visit starts with such
- * a trip, or with an escape to Amazon home, and ends when another app's window comes up
- * or when Home on Fire launches something.
+ * the Settings tab is part of {@code HomeActivity_vNext} itself. The Input key of a TV
+ * opens its input list there too, and an input picked on Amazon home hands back to
+ * {@code HomeActivity_vNext} before the HDMI picture comes up (issue #13). A visit starts
+ * with such a trip, or with an escape to Amazon home, and ends when another app's window
+ * comes up or when Home on Fire launches something.
  *
  * While a visit runs, an Amazon home arrival right after OK or Back is a move inside
  * Amazon's UI, and a second arrival with no other window in between is Amazon repeating
@@ -34,12 +36,14 @@ final class ShellVisit {
     enum Decision {
         /** Not part of a visit. The usual checks decide. */
         NONE,
-        /** OK in the target brought Amazon home up. A visit starts, no redirect. */
+        /** OK in the target or the Input key brought Amazon home up. A visit starts, no redirect. */
         START,
         /** A move inside the running visit, or Amazon repeating its last arrival. No redirect. */
         STAY,
         /** Back out of the Settings main page of a visit that began in the target. */
         BACK_TO_ORIGIN,
+        /** Amazon handing back to its home right after the HDMI picture came up. No redirect. */
+        TAIL,
     }
 
     /** What a window other than Amazon home belongs to. */
@@ -48,6 +52,8 @@ final class ShellVisit {
         SHELL,
         /** Any app, the target included. */
         CONTENT,
+        /** The HDMI picture. Ends the visit, but Amazon home may still come up behind it. */
+        PASSTHROUGH,
     }
 
     /** What a window did to the visit, for the log. */
@@ -69,12 +75,22 @@ final class ShellVisit {
      * 2026-11-17), up to 2.4 s on slow devices.
      */
     static final long FOCUS_QUIET_MS = 3_000L;
+    /**
+     * How long after the HDMI picture came up an Amazon home arrival is still Amazon's
+     * hand-back. Taken from DesignMike's patch in issue #13, tested on a TCL TV with
+     * Fire OS 14. A Home press in that time only reaches Amazon home.
+     */
+    static final long PASSTHROUGH_TAIL_MS = 3_000L;
 
     // KeyEvent codes, repeated here so this class needs no Android classes.
     static final int KEYCODE_BACK = 4;
     static final int KEYCODE_DPAD_CENTER = 23;
     static final int KEYCODE_ENTER = 66;
     static final int KEYCODE_NUMPAD_ENTER = 160;
+    static final int KEYCODE_TV_INPUT = 178;
+    /** KEYCODE_TV_INPUT_HDMI_1 to KEYCODE_TV_INPUT_VGA_1, all inputs in one range. */
+    static final int KEYCODE_TV_INPUT_HDMI_1 = 243;
+    static final int KEYCODE_TV_INPUT_VGA_1 = 251;
 
     /** The Settings main page on Fire OS 8, and the entry that opens it. */
     static final String MAIN_SETTINGS_CLASS = "com.amazon.tv.launcher.ui.MainSettingsActivity";
@@ -91,6 +107,8 @@ final class ShellVisit {
     private long signalAt = NEVER;
     private long lastArrivalAt = NEVER;
     private boolean windowSinceArrival = true;
+    /** Until when an arrival is Amazon's hand-back after the HDMI picture. */
+    private long tailUntil = NEVER;
 
     boolean isActive() {
         return active;
@@ -137,9 +155,23 @@ final class ShellVisit {
         return code == KEYCODE_DPAD_CENTER || code == KEYCODE_ENTER || code == KEYCODE_NUMPAD_ENTER;
     }
 
+    /**
+     * The Input key and the keys for one input. Only seen while Home on Fire reads keys in
+     * the app in front.
+     */
+    static boolean isInputKey(int code) {
+        return code == KEYCODE_TV_INPUT
+                || (code >= KEYCODE_TV_INPUT_HDMI_1 && code <= KEYCODE_TV_INPUT_VGA_1);
+    }
+
     /** The keys a deliberate move through Amazon's UI leaves behind. */
     static boolean isMoveKey(int code) {
-        return isOpenKey(code) || code == KEYCODE_BACK;
+        return isOpenKey(code) || code == KEYCODE_BACK || isInputKey(code);
+    }
+
+    /** {@code com.amazon.tv.inputpreference.service/.player.PassthroughPlayerActivity}. */
+    static boolean isPassthroughClass(String cls) {
+        return cls != null && cls.endsWith("PassthroughPlayerActivity");
     }
 
     /** The Settings main page on Fire OS 8, or its entry point. */
@@ -148,15 +180,15 @@ final class ShellVisit {
     }
 
     /**
-     * Whether Amazon's UI coming up now starts a visit: no visit runs, the window before was
-     * the target, and OK in it was the last key, less than {@link #KEY_MS} ago. A Home
-     * press in the target leaves no key behind.
+     * Whether Amazon's UI coming up now starts a visit: no visit runs, and the last key,
+     * less than {@link #KEY_MS} ago, was OK in the target or the Input key in any app. A
+     * Home press leaves no key behind.
      */
     boolean startsVisit(String prevPkg, boolean prevIsShell, String target,
                         int lastKey, long lastKeyAt, long now) {
         if (active || prevPkg == null || prevIsShell) return false;
         if (now - lastKeyAt >= KEY_MS) return false;
-        return isOpenKey(lastKey) && prevPkg.equals(target);
+        return (isOpenKey(lastKey) && prevPkg.equals(target)) || isInputKey(lastKey);
     }
 
     /**
@@ -167,12 +199,16 @@ final class ShellVisit {
     Change onWindow(Kind kind, String prevPkg, boolean prevIsShell, String target,
                     int lastKey, long lastKeyAt, long now) {
         windowSinceArrival = true;
-        if (kind == Kind.CONTENT) {
+        if (kind == Kind.PASSTHROUGH) {
+            tailUntil = now + PASSTHROUGH_TAIL_MS;
+        }
+        if (kind != Kind.SHELL) {
             return end() ? Change.ENDED : Change.NONE;
         }
         // Settings can come up before Amazon home reports its own window (SanG7GH, #12).
         if (startsVisit(prevPkg, prevIsShell, target, lastKey, lastKeyAt, now)) {
-            begin(prevPkg, "Amazon UI opened from " + prevPkg + " after OK", now);
+            begin(prevPkg, "Amazon UI opened from " + prevPkg
+                    + (isInputKey(lastKey) ? " by the Input key" : " after OK"), now);
             return Change.STARTED;
         }
         return Change.NONE;
@@ -190,7 +226,9 @@ final class ShellVisit {
                           int lastKey, long lastKeyAt, boolean mayStart, long now) {
         boolean keyRecent = now - lastKeyAt < KEY_MS;
         Decision d;
-        if (active) {
+        if (now < tailUntil) {
+            d = Decision.TAIL;
+        } else if (active) {
             if (keyRecent && lastKey == KEYCODE_BACK && target != null
                     && target.equals(origin) && isSettingsMainClass(prevCls)) {
                 // Only the main page: on Fire OS 7, Back from a Settings sub-page lands on
@@ -204,27 +242,28 @@ final class ShellVisit {
                 d = Decision.NONE;
             }
         } else if (mayStart && startsVisit(prevPkg, prevIsShell, target, lastKey, lastKeyAt, now)) {
-            begin(prevPkg, "Amazon home opened from " + prevPkg + " after OK", now);
+            begin(prevPkg, "Amazon home opened from " + prevPkg
+                    + (isInputKey(lastKey) ? " by the Input key" : " after OK"), now);
             d = Decision.START;
         } else {
             d = Decision.NONE;
         }
         lastArrivalAt = now;
         windowSinceArrival = false;
-        if (d == Decision.START || d == Decision.STAY) signalAt = now;
+        if (d != Decision.NONE && d != Decision.BACK_TO_ORIGIN) signalAt = now;
         return d;
     }
 
     /**
-     * A key went down while Amazon's UI was in front. OK starts a visit if none runs, for
-     * an Amazon home reached some other way than through Home on Fire. Returns whether a
-     * visit started.
+     * A key went down while Amazon's UI was in front. OK or the Input key starts a visit if
+     * none runs, for an Amazon home reached some other way than through Home on Fire.
+     * Returns whether a visit started.
      */
     boolean onShellKey(int code, long now) {
         if (!isMoveKey(code)) return false;
         signalAt = now;
-        if (active || !isOpenKey(code)) return false;
-        begin(null, "OK in Amazon's UI", now);
+        if (active || code == KEYCODE_BACK) return false;
+        begin(null, isInputKey(code) ? "Input key in Amazon's UI" : "OK in Amazon's UI", now);
         return true;
     }
 
