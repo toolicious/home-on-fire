@@ -2854,8 +2854,12 @@ public class HijackService extends AccessibilityService {
     private static final long MASK_PREWARM_DELAY_MS = 600L;
     /** How long the invisible prewarm overlay stays up (long enough to render a few frames). */
     private static final long MASK_PREWARM_MS = 160L;
-    /** Cap on waiting for the target's real content window before lifting the mask anyway. */
-    private static final long MASK_TEARDOWN_CAP_MS = 800L;
+    /**
+     * Cap on waiting for the target's real content window before lifting the mask anyway.
+     * A slow Fire OS 7 stick took up to 1.5 s from the transitional window to the
+     * launcher's first frame, so 800 ms lifted the mask too early there.
+     */
+    private static final long MASK_TEARDOWN_CAP_MS = 2_000L;
 
     private WindowManager windowManager;
     private LoaderView maskView;
@@ -2909,7 +2913,7 @@ public class HijackService extends AccessibilityService {
      * Drives the mask teardown from the target's window-state events. The first target
      * event cancels a pending grace-show (and, if the mask was never shown, finishes).
      * If the mask is up, we do NOT lift it on that first event, because it can be a
-     * transitional decor/FrameLayout window that fires up to ~0.5s before the launcher's
+     * transitional decor/FrameLayout window that fires up to ~1.5s before the launcher's
      * real content. Instead we wait for an event from the target's own (app-specific)
      * content window, with {@link #MASK_TEARDOWN_CAP_MS} as a safety cap, then cross-fade.
      */
@@ -2934,6 +2938,8 @@ public class HijackService extends AccessibilityService {
             scheduleTeardownCap();
         }
         if (maskTeardownPending && isRealContentClass(cls)) {
+            Log.i(TAG, "Lifting the mask on the target's content window " + sinceMaskArmed()
+                    + "ms after the launch, cls=" + cls);
             holdThenFadeMask();
         }
     }
