@@ -34,7 +34,8 @@ import android.view.accessibility.AccessibilityNodeInfo;
  *    launch target (Fire OS 8 right away, Fire OS 7 when Amazon home
  *    comes up). Once a device has announced one, Amazon home without a
  *    message no longer counts as a double press, and the focus
- *    inference below is off.
+ *    inference below is off. "Use the old Home method" on the log
+ *    screen turns all of this off.
  *  - {@link #handleAmazonHomeArrival}: a fresh HomeActivity_vNext
  *    foreground transition → launch target. Suppressed for Amazon-
  *    area sub-page returns, the long-press bypass window, and
@@ -314,6 +315,14 @@ public class HijackService extends AccessibilityService {
         keyFilter.onConnected(keyNeedForPackage(currentForegroundPkg));
         registerScreenOnReceiver();
         takeBootStart();
+        if (!prefs.isOldHomeMethod()) startHomeKeyWindow();
+        // Delayed so whatever is on screen has finished building its tree.
+        mainHandler.postDelayed(new Runnable() {
+            @Override public void run() { logSectionProbe(); }
+        }, SECTION_PROBE_DELAY_MS);
+    }
+
+    private void startHomeKeyWindow() {
         homeKeyWindow = new HomeKeyWindow(this, windowManager, mainHandler,
                 new HomeKeyWindow.Listener() {
                     @Override
@@ -322,10 +331,28 @@ public class HijackService extends AccessibilityService {
                     }
                 });
         homeKeyWindow.start();
-        // Delayed so whatever is on screen has finished building its tree.
-        mainHandler.postDelayed(new Runnable() {
-            @Override public void run() { logSectionProbe(); }
-        }, SECTION_PROBE_DELAY_MS);
+    }
+
+    /** "Use the old Home method" was switched. Takes effect right away. */
+    static void onHomeOptionsChanged() {
+        HijackService svc = sInstance;
+        if (svc != null) svc.applyHomeOptions();
+    }
+
+    private void applyHomeOptions() {
+        boolean old = prefs.isOldHomeMethod();
+        if (old && homeKeyWindow != null) {
+            homeKeyWindow.stop();
+            homeKeyWindow = null;
+            cancelPressLaunch();
+            // Without a message, Amazon home windows and the focus decide again.
+            homePress = new HomePress();
+            announceLogged = false;
+            Log.i(TAG, "Old Home method on, waiting for Amazon home from now on");
+        } else if (!old && homeKeyWindow == null) {
+            startHomeKeyWindow();
+            Log.i(TAG, "Old Home method off");
+        }
     }
 
     /** Checks left for Amazon home already being in front after a boot, see {@link #checkBootFront}. */
@@ -417,8 +444,8 @@ public class HijackService extends AccessibilityService {
     }
 
     /** Home presses as Fire OS announces them, see {@link HomePress}. */
-    private final HomePress homePress = new HomePress();
-    /** The window that hears about them, while the service is connected. */
+    private HomePress homePress = new HomePress();
+    /** The window that hears about them. Null with the old Home method. */
     private HomeKeyWindow homeKeyWindow;
     /** The launch waiting {@link HomePress#LAUNCH_DELAY_MS} after a press. */
     private Runnable pendingPressLaunch;
@@ -457,7 +484,7 @@ public class HijackService extends AccessibilityService {
      * {@code uptimeAt} say when it reached the window, which can be well before now.
      */
     private void onSystemDialogsClosed(String reason, long at, long uptimeAt) {
-        if (prefs == null || mainHandler == null) return;
+        if (prefs == null || mainHandler == null || homeKeyWindow == null) return;
         boolean verbose = prefs.isVerboseLogging();
         long gap = homePress.sinceLastPress(at);
         HomePress.Kind kind = homePress.onMessage(reason, prefs.isEscapeDoublePress(), at);

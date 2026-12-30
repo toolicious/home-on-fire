@@ -134,6 +134,21 @@ public class Prefs {
         sp.edit().putBoolean(KEY_SKIP_KEYS_IN_APPS, enabled).apply();
     }
 
+    private static final String KEY_OLD_HOME_METHOD = "old_home_method";
+
+    /**
+     * When true, Home presses are read from the Amazon home window again, as in 1.5.2: no
+     * {@link HomeKeyWindow}. Off by default, a way out for devices where the newer method
+     * causes trouble.
+     */
+    public boolean isOldHomeMethod() {
+        return sp.getBoolean(KEY_OLD_HOME_METHOD, false);
+    }
+
+    public void setOldHomeMethod(boolean enabled) {
+        sp.edit().putBoolean(KEY_OLD_HOME_METHOD, enabled).apply();
+    }
+
     private static final String KEY_BOOT_START_COUNT = "boot_start_count";
 
     /**

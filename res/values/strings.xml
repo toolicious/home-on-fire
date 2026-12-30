@@ -52,6 +52,8 @@
     <string name="switch_menu_lp_tip">Hold the ☰ Menu button for half a second to open this config screen. This works in your launcher and on Amazon\'s own screens, not in other apps.</string>
     <string name="switch_keys">Fix volume or sound problems</string>
     <string name="switch_keys_tip">Turn this on if the volume only changes by one step when you hold the button, or if an app loses its sound. Home on Fire then reads the remote only in your launcher and on Amazon\'s own screens. Mapped color, number and media buttons stop working in other apps.</string>
+    <string name="switch_old_home">Use the old Home method</string>
+    <string name="switch_old_home_tip">Turn this on if ⌂ Home opens your launcher at the wrong moment or stops working. Home on Fire then waits for the Amazon home screen, like it did in 1.5.2. ⌂ Home reacts slower that way.</string>
     <!-- Instant launcher shortcuts: reach the target without going through the
          Home button, so on Fire OS 7 they skip the app-switch delay. -->
     <string name="launch_key_label">Map custom buttons</string>
@@ -111,7 +113,7 @@
 
     <!-- Log viewer: round button in the verbose row + the full-screen view it opens. -->
     <string name="log_button_desc">Show diagnostic log</string>
-    <string name="log_button_tip">Open a full-screen diagnostic view (Fire OS, accessibility status, target, recent log) you can photograph and share, no adb needed. The option for volume or sound problems is there too.</string>
+    <string name="log_button_tip">Open a full-screen diagnostic view (Fire OS, accessibility status, target, recent log) you can photograph and share, no adb needed. The options for volume, sound and Home problems are there too.</string>
     <string name="log_viewer_title">Diagnostic log</string>
     <string name="log_troubleshooting">Troubleshooting</string>
 

@@ -34,11 +34,11 @@ import java.util.List;
  * needs no extra permission and only ever returns this app's own lines.
  *
  * Next to the status card sits a "Troubleshooting" column with switches for
- * special cases, so far only "Fix volume or sound problems" (issue #14). Each
- * shows just its name, and the bottom bar explains the focused one, as on the
- * main screen. Apart from those switches the screen is read-only. It is built
- * fully programmatically, matching the rest of the app (no XML layouts, no
- * AppCompat).
+ * special cases: "Fix volume or sound problems" (issue #14) and "Use the old
+ * Home method". Each shows just its name, and the bottom bar explains the
+ * focused one, as on the main screen. Apart from those switches the screen is
+ * read-only. It is built fully programmatically, matching the rest of the app
+ * (no XML layouts, no AppCompat).
  */
 @SuppressWarnings("deprecation")
 public class LogViewerActivity extends Activity {
@@ -53,8 +53,10 @@ public class LogViewerActivity extends Activity {
     private View okButton;
     /** Left part of the bottom bar: the close hint, or the tip of the focused switch. */
     private TextView hintView;
-    /** The "Fix volume or sound problems" row, target of UP from OK. */
-    private View keysRow;
+    /** The last switch row, target of UP from OK. */
+    private View lastOptionRow;
+    /** Changes with "Use the old Home method". */
+    private TextView homeButtonValue;
     /** Whether our accessibility service is actually bound; drives both the status row and the empty-log message. */
     private boolean serviceBound;
 
@@ -84,9 +86,9 @@ public class LogViewerActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
         root.addView(buildBottomBar());
-        // UP from OK always reaches the switch, and the ScrollView scrolls back up for it
-        // when the log is long. From the switch, DOWN scrolls the log and then reaches OK.
-        okButton.setNextFocusUpId(keysRow.getId());
+        // UP from OK always reaches the lower switch, and the ScrollView scrolls back up for
+        // it when the log is long. From there, DOWN scrolls the log and then reaches OK.
+        okButton.setNextFocusUpId(lastOptionRow.getId());
 
         setContentView(root);
         if (okButton != null) okButton.requestFocus();
@@ -147,6 +149,8 @@ public class LogViewerActivity extends Activity {
         card.addView(heading);
 
         card.addView(buildKeysOption());
+        lastOptionRow = buildOldHomeOption();
+        card.addView(lastOptionRow);
         return card;
     }
 
@@ -187,15 +191,21 @@ public class LogViewerActivity extends Activity {
         addRow(card, "Write secure settings", wss ? "granted" : "not granted",
                 wss ? OK_GREEN : DIM);
         addRow(card, "Replace Home", prefs.isHijackEnabled() ? "on" : "off", DIM);
-        // Whether this device tells the service about Home presses (HomePress). Needed
-        // in reports from Fire OS builds we cannot test.
-        boolean announced = HijackService.homePressAnnounced();
-        addRow(card, "Home button", announced ? "announced by Fire OS" : "no message yet",
-                announced ? OK_GREEN : DIM);
+        homeButtonValue = addRow(card, "Home button", "", DIM);
+        updateHomeRows(prefs);
         addRow(card, "Launch on boot", prefs.getLaunchOnBoot() ? "on" : "off", DIM);
         addButtonAppsRow(card);
 
         return card;
+    }
+
+    private void updateHomeRows(Prefs prefs) {
+        // Whether this device tells the service about Home presses (HomePress). Needed
+        // in reports from Fire OS builds we cannot test.
+        boolean announced = HijackService.homePressAnnounced();
+        homeButtonValue.setText(prefs.isOldHomeMethod() ? "old method"
+                : announced ? "announced by Fire OS" : "no message yet");
+        homeButtonValue.setTextColor(announced ? OK_GREEN : DIM);
     }
 
     /** Apps behind the branded remote buttons, as package and display name. */
@@ -235,15 +245,46 @@ public class LogViewerActivity extends Activity {
                 disabled.length() > 0 ? BAD_RED : DIM);
     }
 
-    /**
-     * The "Fix volume or sound problems" switch (pref {@code skip_keys_in_apps}, issue
-     * #14). A focusable row with the switch and its name, like the switch rows on the
-     * main screen. While it has the focus, the bottom bar shows its explanation. OK
-     * toggles it. The screen opens with the focus on OK, so the row is one press of UP
-     * away.
-     */
+    /** Called when a switch in the troubleshooting column was toggled. */
+    private interface OptionListener {
+        void onToggled(boolean on);
+    }
+
+    /** "Fix volume or sound problems" (pref {@code skip_keys_in_apps}, issue #14). */
     private LinearLayout buildKeysOption() {
         final Prefs prefs = new Prefs(this);
+        return buildOption(R.string.switch_keys, getText(R.string.switch_keys_tip),
+                prefs.isSkipKeysInApps(), new OptionListener() {
+                    @Override public void onToggled(boolean on) {
+                        prefs.setSkipKeysInApps(on);
+                        HijackService.onKeyFilterOptionChanged();
+                        if (on) showKeyCodeButtonsToast(prefs);
+                    }
+                });
+    }
+
+    /** "Use the old Home method" (pref {@code old_home_method}), a way back to 1.5.2. */
+    private LinearLayout buildOldHomeOption() {
+        final Prefs prefs = new Prefs(this);
+        return buildOption(R.string.switch_old_home,
+                KeyBadges.wrap(this, getString(R.string.switch_old_home_tip)),
+                prefs.isOldHomeMethod(), new OptionListener() {
+                    @Override public void onToggled(boolean on) {
+                        prefs.setOldHomeMethod(on);
+                        HijackService.onHomeOptionsChanged();
+                        updateHomeRows(prefs);
+                    }
+                });
+    }
+
+    /**
+     * One switch of the troubleshooting column: a focusable row with the switch and its
+     * name, like the switch rows on the main screen. While it has the focus, the bottom bar
+     * shows {@code tip}. OK toggles it. The screen opens with the focus on OK, so the lower
+     * row is one press of UP away.
+     */
+    private LinearLayout buildOption(int titleRes, final CharSequence tip, boolean checked,
+                                     final OptionListener listener) {
         final LinearLayout row = new LinearLayout(this);
         row.setId(View.generateViewId());
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -254,7 +295,7 @@ public class LogViewerActivity extends Activity {
         row.setBackground(getDrawable(R.drawable.row_focus_bg));
 
         final Switch sw = new Switch(this);
-        sw.setChecked(prefs.isSkipKeysInApps());
+        sw.setChecked(checked);
         sw.setFocusable(false);
         sw.setClickable(false);
         LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(
@@ -263,7 +304,7 @@ public class LogViewerActivity extends Activity {
         row.addView(sw, swLp);
 
         TextView title = new TextView(this);
-        title.setText(R.string.switch_keys);
+        title.setText(titleRes);
         title.setTextSize(17);
         title.setTextColor(Colors.NEUTRAL);
         row.addView(title, new LinearLayout.LayoutParams(
@@ -272,7 +313,7 @@ public class LogViewerActivity extends Activity {
         row.setOnFocusChangeListener(new View.OnFocusChangeListener() {
             @Override
             public void onFocusChange(View v, boolean hasFocus) {
-                showTip(hasFocus ? getText(R.string.switch_keys_tip) : null);
+                showTip(hasFocus ? tip : null);
             }
         });
 
@@ -281,13 +322,9 @@ public class LogViewerActivity extends Activity {
             public void onClick(View v) {
                 boolean on = !sw.isChecked();
                 sw.setChecked(on);
-                prefs.setSkipKeysInApps(on);
-                HijackService.onKeyFilterOptionChanged();
-                if (on) showKeyCodeButtonsToast(prefs);
+                listener.onToggled(on);
             }
         });
-
-        keysRow = row;
         return row;
     }
 
@@ -396,9 +433,9 @@ public class LogViewerActivity extends Activity {
      * Adds a tightly-spaced "label   value" row, the value tinted with
      * {@code valueColor}. Vertical padding is kept small and the default
      * font padding is removed so the status block reads as a compact table
-     * rather than a loosely-spaced list.
+     * rather than a loosely-spaced list. Returns the view with the value.
      */
-    private void addRow(LinearLayout parent, String label, String value, int valueColor) {
+    private TextView addRow(LinearLayout parent, String label, String value, int valueColor) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setPadding(0, dp(2), 0, dp(2));
@@ -420,6 +457,7 @@ public class LogViewerActivity extends Activity {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         parent.addView(row);
+        return v;
     }
 
     /** True if our HijackService is in the list of currently bound services. */
