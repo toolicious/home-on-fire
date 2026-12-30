@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/toolicious/home-on-fire/releases/latest"><img src="https://img.shields.io/github/v/release/toolicious/home-on-fire?label=release" alt="Latest release"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/github/license/toolicious/home-on-fire" alt="License"></a>
-  <a href="#compatibility"><img src="https://img.shields.io/badge/Fire%20OS-7%20%26%208-B61414" alt="Fire OS 7 and 8"></a>
+  <a href="#compatibility"><img src="https://img.shields.io/badge/Fire%20OS-6%2C%207%20%26%208-B61414" alt="Fire OS 6, 7 and 8"></a>
 </p>
 
 # Home on Fire
@@ -17,7 +17,7 @@ at device boot, so the Fire TV wakes up on your launcher instead
 of the Amazon home screen.
 
 Unlike older launcher-replacement tools, **Home on Fire** works
-on current Fire OS 8.x (as of May 2026), and on Fire OS 7
+on current Fire OS 8.x (as of May 2026), and on Fire OS 6 and 7
 (see [Compatibility](#compatibility)), because it redirects the
 <kbd>⌂ Home</kbd> button rather than trying to override the home activity itself.
 
@@ -68,9 +68,16 @@ adb install home-on-fire.apk
 adb shell pm grant io.github.toolicious.homeonfire android.permission.WRITE_SECURE_SETTINGS
 ```
 
+On Fire OS 6, run this instead of the last line:
+
+```
+adb shell appops set io.github.toolicious.homeonfire SYSTEM_ALERT_WINDOW allow
+```
+
 **Set up on the TV:** open **Home on Fire**, flip the
-**Accessibility service** switch on, then click the
-**Choose target app…** chip and pick your launcher.
+**Accessibility service** switch on (**Background service** on
+Fire OS 6), then click the **Choose target app…** chip and pick your
+launcher.
 
 **Remote control buttons at a glance:**
 
@@ -86,6 +93,8 @@ adb shell pm grant io.github.toolicious.homeonfire android.permission.WRITE_SECU
   jumps to Amazon home, instantly.
 - A mapped branded button (<kbd>⊞ Apps</kbd> and similar): opens the app you
   picked, after a brief flash.
+
+Fire OS 6 only has the first two.
 
 **Privacy:** fully local. No network access, no telemetry, no
 analytics, no data collection of any kind. See
@@ -135,9 +144,22 @@ or a plain black screen.
   <em>The loading animation shown while Fire OS 7 holds your launcher back.</em>
 </p>
 
-**<ins>Fire OS 6 and older:</ins> Not supported**<br>
-Tested on
-Fire OS 6.7.1.1 and the redirect does not work there.
+**<ins>Fire OS 6</ins>: Supported, with limits**<br>
+Tested on Fire OS 6.7.1.1. It never starts the accessibility service of
+a sideloaded app, so a small background service does the work there.
+<kbd>⌂ Home</kbd> opens your launcher, a double press opens Amazon home,
+and your launcher starts after a boot. Fire OS 6 only tells apps about
+the boot a little over a minute after power-on.
+
+Custom buttons, the <kbd>☰ Menu</kbd> long-press and the long-press
+escape need the accessibility service, so they don't work on Fire OS 6
+and the app hides them. The background service needs one ADB command,
+see [Installation](#installation).
+
+**<ins>Fire OS 5</ins>: Untested**<br>
+The app uses the same background service there. Your launcher will
+probably take up to 5 seconds after a <kbd>⌂ Home</kbd> press, and it
+doesn't start after a boot.
 
 **<ins>Vega OS</ins>: Not supported**<br>
 Since October 2025 Amazon has started
@@ -172,9 +194,17 @@ home. If that message never comes, it watches for the Amazon home
 activity instead. **Redirect, not replacement**: Amazon's launcher
 might flash for ~250 ms, and it stays the OS-level home activity.
 
+On Fire OS 6 a normal background service keeps that window. Fire OS 6
+has the 5 second lock as well, but it lets the app in front start
+another one. So the service first brings an invisible screen of its own
+to the front, and that one opens your launcher.
+
 ---
 
 ## Features
+
+On Fire OS 6 you get <kbd>⌂ Home</kbd>, the double press and **Launch on
+boot**. The rest needs the accessibility service.
 
 | | |
 |---|---|
@@ -204,6 +234,8 @@ OS build still has a working **Settings → Accessibility** page:
   ADB once to grant the `WRITE_SECURE_SETTINGS` permission so
   the in-app toggle can do the enabling itself. After that one
   grant you never need ADB again.
+- **Fire OS 6** always needs Path B. Step 5 has a different command
+  for it.
 
 The quickest way to find out which one applies to you: open
 **Settings → Accessibility** on the Fire TV. If you see a clean
@@ -319,6 +351,13 @@ adb shell pm grant io.github.toolicious.homeonfire android.permission.WRITE_SECU
 
 One-shot grant, persists across reboots.
 
+**On Fire OS 6** you don't need `pm grant`. Run this instead, then turn
+on **Background service** in the app:
+
+```
+adb shell appops set io.github.toolicious.homeonfire SYSTEM_ALERT_WINDOW allow
+```
+
 > [!TIP]
 > Typing into a shell prompt on the Fire TV itself? Phone apps that connect to the Fire TV (not Termux) and the shell window of PC tools like ADBLink put you inside the device's own shell. There is no `adb` command there. Run just the inner part, without the `adb shell` prefix: `pm grant io.github.toolicious.homeonfire android.permission.WRITE_SECURE_SETTINGS`
 
@@ -356,12 +395,15 @@ adb install home-on-fire.apk
 # accessibility toggle works without the broken Settings page.
 adb shell pm grant io.github.toolicious.homeonfire android.permission.WRITE_SECURE_SETTINGS
 
+# Fire OS 6: run this instead of the grant above.
+adb shell appops set io.github.toolicious.homeonfire SYSTEM_ALERT_WINDOW allow
+
 # Open the app
 adb shell am start -n io.github.toolicious.homeonfire/.MainActivity
 ```
 
-In the app, flip the **Accessibility service** switch and pick a
-target via **Choose target app…**.
+In the app, flip the **Accessibility service** switch (**Background
+service** on Fire OS 6) and pick a target via **Choose target app…**.
 
 <p align="center">
   <a href="https://www.youtube.com/watch?v=nek5TjledNM"><img src="docs/techdoctoruk-walkthrough.jpg" alt="TechDoctorUK pressing Home with Home on Fire running" width="640"></a><br>
@@ -419,6 +461,9 @@ Manual pipeline if you'd rather not use the script:
   <kbd>⌂ Home</kbd> press, if the `WRITE_SECURE_SETTINGS` grant is missing
   or the alarm start doesn't work on your device (see
   [Compatibility](#compatibility)). A loading animation covers the wait.
+- **On Fire OS 6, the app only starts to work a little over a minute
+  after power-on.** Fire OS doesn't tell apps about the boot earlier. Until
+  then <kbd>⌂ Home</kbd> opens Amazon home.
 - **`Settings → Accessibility` may not work** on the specific Fire
   OS build you're on; the `WRITE_SECURE_SETTINGS` grant is the
   reliable way to enable the service. The app shows the exact
@@ -465,6 +510,8 @@ network. Specifically:
       broken-on-Fire-OS Settings page (see Installation). On Fire OS 7
       it also covers the alarm setting described under
       [Compatibility](#compatibility).
+    - `SYSTEM_ALERT_WINDOW`, only on Fire OS 6 and older, for the
+      invisible window that hears <kbd>⌂ Home</kbd> presses.
 
 The source is open, so you can verify.
 
