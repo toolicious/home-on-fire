@@ -15,7 +15,7 @@ import android.view.WindowManager;
 
 /**
  * An invisible one-pixel overlay window that hears about Home presses, see
- * {@link HomePress}.
+ * {@link HomePress}. {@link HijackService} holds it, or on Fire OS 6 {@link HomeService}.
  *
  * On a Home press the window manager calls {@code closeSystemDialogs("homekey")} on every
  * window that has a surface, and ViewRootImpl hands that to the window's root view as
@@ -38,18 +38,27 @@ final class HomeKeyWindow {
     private final Context context;
     private final WindowManager windowManager;
     private final Handler mainHandler;
+    /** TYPE_ACCESSIBILITY_OVERLAY, or TYPE_SYSTEM_ALERT without an accessibility service. */
+    private final int type;
     private final Listener listener;
     private HandlerThread thread;
     private Handler handler;
     /** Touched on the window thread only. */
     private Root root;
+    private volatile boolean failed;
 
-    HomeKeyWindow(Context context, WindowManager windowManager, Handler mainHandler,
+    HomeKeyWindow(Context context, WindowManager windowManager, Handler mainHandler, int type,
                   Listener listener) {
         this.context = context;
         this.windowManager = windowManager;
         this.mainHandler = mainHandler;
+        this.type = type;
         this.listener = listener;
+    }
+
+    /** Whether Android refused the window. */
+    boolean hasFailed() {
+        return failed;
     }
 
     /** Starts the thread and adds the window there. A failure is logged, nothing else. */
@@ -60,6 +69,7 @@ final class HomeKeyWindow {
             thread.start();
             handler = new Handler(thread.getLooper());
         } catch (RuntimeException e) {
+            failed = true;
             Log.w(HijackService.TAG, "Home key window: no thread", e);
             thread = null;
             return;
@@ -86,8 +96,7 @@ final class HomeKeyWindow {
     private void attach() {
         try {
             Root view = new Root(context, mainHandler, listener);
-            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(1, 1,
-                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(1, 1, type,
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                             | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
                     PixelFormat.TRANSPARENT);
@@ -99,8 +108,10 @@ final class HomeKeyWindow {
             root = view;
             Log.i(HijackService.TAG, "Home key window added");
         } catch (Exception e) {
-            Log.w(HijackService.TAG, "Home key window failed, Home presses are inferred"
-                    + " from Amazon home as before", e);
+            failed = true;
+            Log.w(HijackService.TAG, "Home key window failed, Home presses are "
+                    + (type == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+                            ? "inferred from Amazon home as before" : "not heard"), e);
         }
     }
 

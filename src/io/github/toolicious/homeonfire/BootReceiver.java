@@ -47,6 +47,9 @@ public class BootReceiver extends BroadcastReceiver {
             return;
         }
 
+        // Fire OS 6: that service starts the target, once it knows what is in front.
+        if (HomeService.onBootCompleted(ctx)) return;
+
         Prefs prefs = new Prefs(ctx);
         if (!prefs.getLaunchOnBoot()) return;
         // Honour the dependency the UI advertises: with the accessibility

@@ -250,6 +250,11 @@ public class HijackService extends AccessibilityService {
         return svc != null ? svc.currentForegroundPkg : null;
     }
 
+    /** Whether Fire OS has started this service. {@link HomeService} stands in if not. */
+    static boolean isConnected() {
+        return sInstance != null;
+    }
+
     /** True for the package of either Amazon home surface. */
     static boolean isAmazonHomePackage(String pkg) {
         return AMAZON_LAUNCHER.equals(pkg) || KIDS_LAUNCHER.equals(pkg);
@@ -279,6 +284,7 @@ public class HijackService extends AccessibilityService {
     protected void onServiceConnected() {
         super.onServiceConnected();
         sInstance = this;
+        HomeService.sync(this, "accessibility service connected");
         prefs = new Prefs(this);
         // Not gated on verbose logging: a shared logcat dump has to name
         // the build that produced it even when the tester only turned
@@ -328,6 +334,7 @@ public class HijackService extends AccessibilityService {
 
     private void startHomeKeyWindow() {
         homeKeyWindow = new HomeKeyWindow(this, windowManager, mainHandler,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 new HomeKeyWindow.Listener() {
                     @Override
                     public void onSystemDialogsClosed(String reason, long at, long uptimeAt) {
@@ -3431,6 +3438,7 @@ public class HijackService extends AccessibilityService {
             screenOnReceiver = null;
         }
         if (sInstance == this) sInstance = null;
+        HomeService.sync(this, "accessibility service disconnected");
         return super.onUnbind(intent);
     }
 

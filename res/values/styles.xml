@@ -12,6 +12,14 @@
         <item name="android:colorControlHighlight">@color/brand_highlight</item>
     </style>
 
+    <!-- JumpActivity: never shows anything, not even while it starts. -->
+    <style name="JumpTheme" parent="@android:style/Theme.Translucent.NoTitleBar">
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:windowDisablePreview">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">false</item>
+    </style>
+
     <!--
         AlertDialog theme so the target-picker list and the info
         dialog pick up the same brand accent as the rest of the app.

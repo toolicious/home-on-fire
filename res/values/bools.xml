@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Enables HomeService and its helpers in the manifest. See values-v26 as well. -->
+    <bool name="home_service_available">true</bool>
+</resources>

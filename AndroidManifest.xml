@@ -12,6 +12,9 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
+    <!-- Fire OS 6 and older only: the window of HomeService that hears Home presses. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"
+        android:maxSdkVersion="25" />
 
     <queries>
         <intent>
@@ -83,6 +86,37 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/accessibility_config" />
         </service>
+
+        <!--
+            Fire OS 6 and older, where Amazon never starts the accessibility service.
+            Switched off from Android 8 on, see values-v26/bools.xml.
+        -->
+        <service
+            android:name=".HomeService"
+            android:enabled="@bool/home_service_available"
+            android:exported="false" />
+
+        <activity
+            android:name=".JumpActivity"
+            android:enabled="@bool/home_service_available"
+            android:exported="false"
+            android:theme="@style/JumpTheme"
+            android:taskAffinity="io.github.toolicious.homeonfire.jump"
+            android:launchMode="singleTask"
+            android:excludeFromRecents="true"
+            android:persistableMode="persistNever"
+            android:resumeWhilePausing="true"
+            android:stateNotNeeded="true"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|density|fontScale|locale|layoutDirection" />
+
+        <receiver
+            android:name=".UpdateReceiver"
+            android:enabled="@bool/home_service_available"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <receiver
             android:name=".BootReceiver"

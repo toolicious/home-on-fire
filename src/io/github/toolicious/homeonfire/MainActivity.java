@@ -27,7 +27,9 @@ import android.widget.Toast;
  *  - Scrollable content area with one row per setting (target app,
  *    accessibility, Replace Home, launch on boot, Menu long-press,
  *    verbose logging). Status rows use a SpannableString so only the
- *    part after the colon is tinted (green=ok, red=problem).
+ *    part after the colon is tinted (green=ok, red=problem). On Fire
+ *    OS 6 a switch for {@link HomeService} takes the place of the
+ *    accessibility one, and the rows that need key events are left out.
  *  - Two action buttons at the bottom: open the chosen target now, and
  *    a shortcut into the Fire OS device-info page (which gives access
  *    to all other system settings without going through the Amazon
@@ -53,6 +55,14 @@ public class MainActivity extends Activity {
     private TextView launchBtn;
     private Switch accessSwitch, hijackSwitch, bootSwitch, verboseSwitch, menuLpSwitch,
             launchKeyEnabledSwitch;
+
+    /**
+     * Fire OS 6: {@link HomeService} redirects Home, not the accessibility service. The
+     * first switch then belongs to it, and these stay null: menuLpSwitch,
+     * launchKeyEnabledSwitch, launchKeyRow, coverBox, escapeLongPair, the three boxes for
+     * mapped buttons and the tuning section.
+     */
+    private boolean usesHomeService;
 
     /** The map-custom-buttons switch-row (left half); pinned into the vertical focus chain. */
     private LinearLayout launchKeyRow;
@@ -218,6 +228,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = new Prefs(this);
+        usesHomeService = HomeService.isUsed();
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -230,7 +241,7 @@ public class MainActivity extends Activity {
 
         content.addView(buildTargetRow(), targetRowLp());
         addSwitches(content);
-        addTuningRows(content);
+        if (!usesHomeService) addTuningRows(content);
         wireVerticalNav();
 
         scroll.addView(content);
@@ -455,10 +466,10 @@ public class MainActivity extends Activity {
 
     /** Adds all switch rows in display order. */
     private void addSwitches(LinearLayout content) {
-        accessSwitch = makeSwitchRow(content,
+        accessSwitch = usesHomeService ? addHomeServiceRow(content) : makeSwitchRow(content,
                 getString(R.string.switch_accessibility),
                 getString(R.string.switch_accessibility_tip),
-                AccessibilityHelper.isOurServiceEnabled(this),
+                isServiceOn(),
                 new CompoundButton.OnCheckedChangeListener() {
                     @Override
                     public void onCheckedChanged(CompoundButton b, boolean isChecked) {
@@ -481,23 +492,59 @@ public class MainActivity extends Activity {
         // The custom-button mapping sits right under Replace Home. It also covers
         // app-buttons like ⊞ Apps and Live TV (learned as screen redirects), which
         // used to be a separate "Replace Apps button" switch.
-        addLaunchKeyRow(content);
+        if (!usesHomeService) addLaunchKeyRow(content);
         bootSwitch = makeSwitchRow(content,
                 getString(R.string.switch_boot),
-                getString(R.string.switch_boot_tip),
+                getString(usesHomeService
+                        ? R.string.switch_boot_tip_fos6 : R.string.switch_boot_tip),
                 prefs.getLaunchOnBoot(),
                 prefToggle(new PrefSetter() {
                     @Override public void set(boolean v) { prefs.setLaunchOnBoot(v); }
                 }));
-        menuLpSwitch = makeSwitchRow(content,
-                badgeKeys(getString(R.string.switch_menu_lp)),
-                getString(R.string.switch_menu_lp_tip),
-                prefs.isMenuLongPressLaunch(),
-                prefToggle(new PrefSetter() {
-                    @Override public void set(boolean v) { prefs.setMenuLongPressLaunch(v); }
-                }));
+        if (!usesHomeService) {
+            menuLpSwitch = makeSwitchRow(content,
+                    badgeKeys(getString(R.string.switch_menu_lp)),
+                    getString(R.string.switch_menu_lp_tip),
+                    prefs.isMenuLongPressLaunch(),
+                    prefToggle(new PrefSetter() {
+                        @Override public void set(boolean v) { prefs.setMenuLongPressLaunch(v); }
+                    }));
+        }
         // "Fix volume or sound problems" (issue #14) lives on the log screen.
         addVerboseRow(content);
+    }
+
+    /** First row on Fire OS 6: the switch for {@link HomeService}. */
+    private Switch addHomeServiceRow(LinearLayout content) {
+        return makeSwitchRow(content,
+                getString(R.string.switch_home_service),
+                getString(R.string.switch_home_service_tip),
+                isServiceOn(),
+                new CompoundButton.OnCheckedChangeListener() {
+                    @Override
+                    public void onCheckedChanged(CompoundButton b, boolean isChecked) {
+                        if (suppressSwitchEvents) return;
+                        if (isChecked && !HomeService.isOverlayAllowed(MainActivity.this)) {
+                            suppressSwitchEvents = true;
+                            b.setChecked(false);
+                            suppressSwitchEvents = false;
+                            Toast.makeText(MainActivity.this,
+                                    getString(R.string.toast_grant_overlay_via_adb),
+                                    Toast.LENGTH_LONG).show();
+                        } else {
+                            prefs.setHomeServiceOn(isChecked);
+                            HomeService.sync(MainActivity.this, "switched on");
+                        }
+                        updateDependentSwitches();
+                    }
+                });
+    }
+
+    /** Whether the service behind the first switch is on and allowed to work. */
+    private boolean isServiceOn() {
+        return usesHomeService
+                ? prefs.isHomeServiceOn() && HomeService.isOverlayAllowed(this)
+                : AccessibilityHelper.isOurServiceEnabled(this);
     }
 
     /**
@@ -552,6 +599,7 @@ public class MainActivity extends Activity {
         row.setOnKeyListener(new RightNavGuard(null));
         attachTip(row, new TipSource() {
             @Override public int tip() {
+                if (usesHomeService) return R.string.switch_hijack_tip_fos6;
                 if (!isFos7OrOlder()) return R.string.switch_hijack_tip;
                 return isAlarmStartPossible()
                         ? R.string.switch_hijack_tip_fos7 : R.string.switch_hijack_tip_fos7_slow;
@@ -569,7 +617,7 @@ public class MainActivity extends Activity {
         outer.addView(row, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         addEscapeBlock(outer);
-        if (isFos7OrOlder()) {
+        if (isFos7OrOlder() && !usesHomeService) {
             coverBox = addCoverBox(outer);
             updateCoverBoxState(); // start grayed/unfocusable if the redirect is off
         }
@@ -594,11 +642,13 @@ public class MainActivity extends Activity {
         block.addView(caption, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        escapeLongPair = addTogglePair(block, getString(R.string.escape_long_label),
-                new BoolPref() {
-                    @Override public boolean get() { return prefs.isEscapeLongPress(); }
-                    @Override public void set(boolean v) { prefs.setEscapeLongPress(v); }
-                }, 0, R.string.escape_long_box_tip);
+        if (!usesHomeService) {
+            escapeLongPair = addTogglePair(block, getString(R.string.escape_long_label),
+                    new BoolPref() {
+                        @Override public boolean get() { return prefs.isEscapeLongPress(); }
+                        @Override public void set(boolean v) { prefs.setEscapeLongPress(v); }
+                    }, 0, R.string.escape_long_box_tip);
+        }
         escapeDoublePair = addTogglePair(block, getString(R.string.escape_double_label),
                 new BoolPref() {
                     @Override public boolean get() { return prefs.isEscapeDoublePress(); }
@@ -606,7 +656,7 @@ public class MainActivity extends Activity {
                 }, dp(2), R.string.escape_double_box_tip);
         attachTip(escapeDoublePair, new TipSource() {
             @Override public int tip() {
-                return !isFos7OrOlder() || isAlarmStartPossible()
+                return usesHomeService || !isFos7OrOlder() || isAlarmStartPossible()
                         ? R.string.escape_double_box_tip : R.string.escape_double_box_tip_fos7;
             }
         });
@@ -1963,9 +2013,11 @@ public class MainActivity extends Activity {
                 if (row.isEnabled()) sw.toggle();
             }
         });
-        row.setOnKeyListener(new RightNavGuard(new VerboseLongPressListener()));
+        row.setOnKeyListener(new RightNavGuard(
+                usesHomeService ? null : new VerboseLongPressListener()));
         verboseRow = row;
-        attachTip(row, getString(R.string.switch_verbose_tip));
+        attachTip(row, getString(usesHomeService
+                ? R.string.switch_verbose_tip_fos6 : R.string.switch_verbose_tip));
 
         outer.addView(row, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -2007,7 +2059,8 @@ public class MainActivity extends Activity {
             }
         });
         btn.setOnKeyListener(new RightNavGuard(null)); // rightmost in its row
-        attachTip(btn, getString(R.string.log_button_tip));
+        attachTip(btn, getString(usesHomeService
+                ? R.string.log_button_tip_fos6 : R.string.log_button_tip));
         return btn;
     }
 
@@ -2016,11 +2069,12 @@ public class MainActivity extends Activity {
      * verbose logging: the log screen also holds the volume and sound option (issue #14).
      * Gating on the service means the diagnostic log is only reachable when the redirect
      * can actually run, so its empty-log explanation never has to cover a plain "service
-     * switched off" case.
+     * switched off" case. On Fire OS 6 it also shows if only the permission is missing.
      */
     private void updateLogButtonVisibility() {
         if (logBtn != null) {
-            boolean show = accessSwitch.isChecked();
+            boolean show = accessSwitch.isChecked()
+                    || (usesHomeService && prefs.isHomeServiceOn());
             logBtn.setVisibility(show ? View.VISIBLE : View.GONE);
         }
     }
@@ -2159,7 +2213,9 @@ public class MainActivity extends Activity {
     private void wireVerticalNav() {
         View accessRow = rowOf(accessSwitch);
         View bootRow = rowOf(bootSwitch);
-        View menuRow = rowOf(menuLpSwitch);
+        // Fire OS 6 has neither the custom-button row nor the Menu row.
+        View belowHijack = launchKeyRow != null ? launchKeyRow : bootRow;
+        View aboveVerbose = menuLpSwitch != null ? rowOf(menuLpSwitch) : bootRow;
         ensureId(escapeLongPair);
         ensureId(escapeDoublePair);
         // The settings rows form one column on the left, with every right-hand control
@@ -2168,17 +2224,17 @@ public class MainActivity extends Activity {
         // control below inside its beam and then picks purely by weighted distance,
         // which lets a value box or an escape switch one line further down beat the row
         // directly underneath. The right-hand controls stay reachable via RIGHT.
-        View[] column = {initialFocus, accessRow, hijackRow, launchKeyRow, bootRow, menuRow,
-                verboseRow};
-        for (View v : column) {
-            ensureId(v);
-        }
-        for (int i = 0; i + 1 < column.length; i++) {
-            View above = column[i];
-            View below = column[i + 1];
-            if (above == null || below == null) continue;
-            above.setNextFocusDownId(below.getId());
-            below.setNextFocusUpId(above.getId());
+        View[] column = {initialFocus, accessRow, hijackRow, launchKeyRow, bootRow,
+                rowOf(menuLpSwitch), verboseRow};
+        View above = null;
+        for (View below : column) {
+            if (below == null) continue;
+            ensureId(below);
+            if (above != null) {
+                above.setNextFocusDownId(below.getId());
+                below.setNextFocusUpId(above.getId());
+            }
+            above = below;
         }
         if (launchBtn != null && accessRow != null) {
             launchBtn.setNextFocusDownId(accessRow.getId());
@@ -2189,7 +2245,7 @@ public class MainActivity extends Activity {
         for (View pair : new View[]{escapeLongPair, escapeDoublePair}) {
             if (pair == null) continue;
             if (accessRow != null) pair.setNextFocusUpId(accessRow.getId());
-            if (launchKeyRow != null) pair.setNextFocusDownId(launchKeyRow.getId());
+            if (belowHijack != null) pair.setNextFocusDownId(belowHijack.getId());
         }
         for (TextView box : new TextView[]{launcherBox, amazonBox, customBox}) {
             if (box == null) continue;
@@ -2202,8 +2258,8 @@ public class MainActivity extends Activity {
             if (accessRow != null) coverBox.setNextFocusUpId(accessRow.getId());
             if (launchKeyRow != null) coverBox.setNextFocusDownId(launchKeyRow.getId());
         }
-        if (logBtn != null && menuRow != null) {
-            logBtn.setNextFocusUpId(menuRow.getId());
+        if (logBtn != null && aboveVerbose != null) {
+            logBtn.setNextFocusUpId(aboveVerbose.getId());
         }
     }
 
@@ -2341,6 +2397,12 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (usesHomeService != HomeService.isUsed()) {
+            // Fire OS connected or ended the accessibility service in the meantime.
+            recreate();
+            return;
+        }
+        if (usesHomeService) HomeService.sync(this, "app opened");
         // State (target package, accessibility status, ...) might have
         // changed while this activity was paused, e.g. via the picker.
         refresh();
@@ -2620,12 +2682,14 @@ public class MainActivity extends Activity {
     private void refreshSwitches() {
         suppressSwitchEvents = true;
         try {
-            accessSwitch.setChecked(AccessibilityHelper.isOurServiceEnabled(this));
+            accessSwitch.setChecked(isServiceOn());
             hijackSwitch.setChecked(prefs.isHijackEnabled());
             bootSwitch.setChecked(prefs.getLaunchOnBoot());
             verboseSwitch.setChecked(prefs.isVerboseLogging());
-            menuLpSwitch.setChecked(prefs.isMenuLongPressLaunch());
-            launchKeyEnabledSwitch.setChecked(prefs.isLaunchKeyEnabled());
+            if (menuLpSwitch != null) menuLpSwitch.setChecked(prefs.isMenuLongPressLaunch());
+            if (launchKeyEnabledSwitch != null) {
+                launchKeyEnabledSwitch.setChecked(prefs.isLaunchKeyEnabled());
+            }
         } finally {
             suppressSwitchEvents = false;
         }
@@ -2698,6 +2762,7 @@ public class MainActivity extends Activity {
      * itself ignores the toggle.
      */
     private void setRowEnabled(Switch sw, boolean enabled) {
+        if (sw == null) return;
         sw.setEnabled(enabled);
         View parent = (View) sw.getParent();
         if (parent != null) {

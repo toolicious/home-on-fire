@@ -28,11 +28,18 @@
     <!-- Switches -->
     <string name="switch_accessibility">Accessibility service (required)</string>
     <string name="switch_accessibility_tip">Required for everything else in this app to work. This permission has to be granted only once via adb:\nadb shell pm grant io.github.toolicious.homeonfire android.permission.WRITE_SECURE_SETTINGS\nFrom a phone shell app there is no adb: run just the pm grant part, without the adb shell prefix.</string>
+    <!-- Fire OS 6 and older: this switch takes the place of the one above. -->
+    <string name="switch_home_service">Background service (required)</string>
+    <string name="switch_home_service_tip">Required for everything else in this app to work. Fire OS 6 never starts the accessibility service of a sideloaded app, so this service listens for ⌂ Home instead. The permission has to be granted only once via adb:\nadb shell appops set io.github.toolicious.homeonfire SYSTEM_ALERT_WINDOW allow</string>
+    <string name="home_service_notification">Listens for the Home button</string>
+    <string name="home_service_notification_blocked">Overlay permission is missing</string>
     <string name="switch_hijack">Replace ⌂ Home button</string>
     <string name="switch_hijack_tip">⌂ Home opens your target app instead of the Amazon home screen.\nTo get to the Amazon home screen, press ⌂ Home twice within a second or hold it.\nOn the Amazon home screen, press ↩ Back or ◉ OK on the highlighted Home icon to open the target app.</string>
     <string name="switch_hijack_tip_fos7">⌂ Home opens your target app instead of the Amazon home screen.\nFire OS 7 holds apps back for up to 5 seconds after ⌂ Home. Home on Fire gets around that with a system alarm. If that fails, a loading animation covers the wait.\nTo get to the Amazon home screen, press ⌂ Home twice within a second or hold it.\nOn the Amazon home screen, press ↩ Back or ◉ OK on the highlighted Home icon to open the target app.</string>
     <!-- Fire OS 7 without the alarm start: no WRITE_SECURE_SETTINGS, or the old Home method. -->
     <string name="switch_hijack_tip_fos7_slow">⌂ Home opens your target app instead of the Amazon home screen.\nOn Fire OS 7 the system holds a Home press for up to 5 seconds; a loading animation covers the wait. A mapped launcher button that sends its own key code opens instantly instead.\nTo get to the Amazon home screen, hold ⌂ Home.\nOn the Amazon home screen, press ↩ Back or ◉ OK on the highlighted Home icon to open the target app.</string>
+    <!-- Fire OS 6: no long press, and no Back or OK on the Amazon home screen. -->
+    <string name="switch_hijack_tip_fos6">⌂ Home opens your target app instead of the Amazon home screen.\nTo get to the Amazon home screen, press ⌂ Home twice within a second. Press ⌂ Home once to get back to your target app.</string>
     <!-- Fire OS 7 only: what covers Amazon home while the launcher is held back
          (shown on the right of the Replace Home row). -->
     <string name="mask_cover_label">Loading screen:</string>
@@ -50,6 +57,7 @@
 
     <string name="switch_boot">Launch on boot</string>
     <string name="switch_boot_tip">Open the target app automatically when the device boots or wakes from standby.</string>
+    <string name="switch_boot_tip_fos6">Open the target app automatically when the device boots or wakes from standby. Fire OS 6 only tells apps about a boot a little over a minute after power-on, so the Amazon home screen shows until then. If you open another app in the meantime, it stays in front.</string>
     <string name="switch_menu_lp">☰ Menu long-press opens this config screen</string>
     <string name="switch_menu_lp_tip">Hold the ☰ Menu button for half a second to open this config screen. This works in your launcher and on Amazon\'s own screens, not in other apps.</string>
     <string name="switch_keys">Fix volume or sound problems</string>
@@ -113,10 +121,12 @@
 
     <string name="switch_verbose">Verbose logging (for debugging)</string>
     <string name="switch_verbose_tip">Logs every key and window event the accessibility service receives, tagged HomeOnFire. View on-device with the button on the right, or with:\nadb logcat -s HomeOnFire</string>
+    <string name="switch_verbose_tip_fos6">Logs every step from ⌂ Home to your launcher, tagged HomeOnFire. View on-device with the button on the right, or with:\nadb logcat -s HomeOnFire</string>
 
     <!-- Log viewer: round button in the verbose row + the full-screen view it opens. -->
     <string name="log_button_desc">Show diagnostic log</string>
     <string name="log_button_tip">Open a full-screen diagnostic view (Fire OS, accessibility status, target, recent log) you can photograph and share, no adb needed. The options for volume, sound and Home problems are there too.</string>
+    <string name="log_button_tip_fos6">Open a full-screen diagnostic view (Fire OS, background service, target, recent log) you can photograph and share, no adb needed.</string>
     <string name="log_viewer_title">Diagnostic log</string>
     <string name="log_troubleshooting">Troubleshooting</string>
 
@@ -142,6 +152,7 @@
 
     <!-- Toasts -->
     <string name="toast_grant_via_adb">Run once via adb:\nadb shell pm grant io.github.toolicious.homeonfire android.permission.WRITE_SECURE_SETTINGS</string>
+    <string name="toast_grant_overlay_via_adb">Run once via adb:\nadb shell appops set io.github.toolicious.homeonfire SYSTEM_ALERT_WINDOW allow</string>
     <string name="toast_no_browser">No browser installed.</string>
     <string name="toast_settings_unavailable">Settings not available.</string>
     <string name="toast_no_target">No target app set.</string>

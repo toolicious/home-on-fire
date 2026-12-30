@@ -11,6 +11,7 @@ import java.util.List;
 /**
  * Thin wrapper around SharedPreferences holding the user choices:
  *  - target package: which app to launch in place of the Amazon launcher
+ *  - home service: the background service that redirects Home on Fire OS 6
  *  - hijack enabled: master toggle for the Home-button redirect
  *  - launch on boot: start the target app once at device boot
  *  - menu long-press: open our config screen on a held Menu key
@@ -82,6 +83,20 @@ public class Prefs {
 
     public void setLaunchOnBoot(boolean enabled) {
         sp.edit().putBoolean(KEY_BOOT, enabled).apply();
+    }
+
+    private static final String KEY_HOME_SERVICE = "home_service";
+
+    /**
+     * Fire OS 6: whether {@link HomeService} should run. Off by default, because it needs a
+     * permission that only adb can grant.
+     */
+    public boolean isHomeServiceOn() {
+        return sp.getBoolean(KEY_HOME_SERVICE, false);
+    }
+
+    public void setHomeServiceOn(boolean enabled) {
+        sp.edit().putBoolean(KEY_HOME_SERVICE, enabled).apply();
     }
 
     /** Defaults to true so the redirect works right after install. */

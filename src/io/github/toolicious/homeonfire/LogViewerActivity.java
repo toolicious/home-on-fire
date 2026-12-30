@@ -37,8 +37,10 @@ import java.util.List;
  * special cases: "Fix volume or sound problems" (issue #14) and "Use the old
  * Home method". Each shows just its name, and the bottom bar explains the
  * focused one, as on the main screen. Apart from those switches the screen is
- * read-only. It is built fully programmatically, matching the rest of the app
- * (no XML layouts, no AppCompat).
+ * read-only. On Fire OS 6 the column is left out, because both switches are about
+ * the accessibility service. The card then shows {@link HomeService} and its
+ * permission. The screen is built fully programmatically, matching the rest of the
+ * app (no XML layouts, no AppCompat).
  */
 @SuppressWarnings("deprecation")
 public class LogViewerActivity extends Activity {
@@ -53,18 +55,21 @@ public class LogViewerActivity extends Activity {
     private View okButton;
     /** Left part of the bottom bar: the close hint, or the tip of the focused switch. */
     private TextView hintView;
-    /** The last switch row, target of UP from OK. */
+    /** The last switch row, target of UP from OK. Null on Fire OS 6. */
     private View lastOptionRow;
     /** The two values "Use the old Home method" changes. The second one is Fire OS 7 only. */
     private TextView homeButtonValue;
     private TextView homeDelayValue;
     /** Whether our accessibility service is actually bound; drives both the status row and the empty-log message. */
     private boolean serviceBound;
+    /** Fire OS 6: {@link HomeService} redirects Home, not the accessibility service. */
+    private boolean usesHomeService;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         serviceBound = isServiceBound();
+        usesHomeService = HomeService.isUsed();
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -89,7 +94,7 @@ public class LogViewerActivity extends Activity {
         root.addView(buildBottomBar());
         // UP from OK always reaches the lower switch, and the ScrollView scrolls back up for
         // it when the log is long. From there, DOWN scrolls the log and then reaches OK.
-        okButton.setNextFocusUpId(lastOptionRow.getId());
+        if (lastOptionRow != null) okButton.setNextFocusUpId(lastOptionRow.getId());
 
         setContentView(root);
         if (okButton != null) okButton.requestFocus();
@@ -128,6 +133,7 @@ public class LogViewerActivity extends Activity {
         row.setBaselineAligned(false);
         row.addView(buildStatusCard(), new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.MATCH_PARENT, 3f));
+        if (usesHomeService) return row;
         LinearLayout.LayoutParams right = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.MATCH_PARENT, 2f);
         right.leftMargin = dp(14);
@@ -169,15 +175,7 @@ public class LogViewerActivity extends Activity {
                 Colors.WHITE);
         addRow(card, "Device", Build.MODEL + " / " + Build.DEVICE, Colors.WHITE);
 
-        boolean bound = serviceBound;
-        addRow(card, "Accessibility", bound ? "BOUND" : "NOT BOUND",
-                bound ? OK_GREEN : BAD_RED);
-
-        // Setting vs. actually-bound: a mismatch (set but not bound) is the
-        // signature of a firmware/profile-owner lockdown, so flag it red.
-        boolean inSettings = AccessibilityHelper.isOurServiceEnabled(this);
-        addRow(card, "In settings", inSettings ? "enabled" : "off",
-                (inSettings == bound) ? DIM : BAD_RED);
+        if (usesHomeService) addHomeServiceRows(card); else addAccessibilityRows(card);
 
         String target = prefs.getTargetPackage();
         if (target == null || target.isEmpty()) {
@@ -188,32 +186,57 @@ public class LogViewerActivity extends Activity {
                     installed ? Colors.WHITE : BAD_RED);
         }
 
-        boolean wss = AccessibilityHelper.hasWriteSecureSettings(this);
-        addRow(card, "Write secure settings", wss ? "granted" : "not granted",
-                wss ? OK_GREEN : DIM);
+        if (!usesHomeService) {
+            boolean wss = AccessibilityHelper.hasWriteSecureSettings(this);
+            addRow(card, "Write secure settings", wss ? "granted" : "not granted",
+                    wss ? OK_GREEN : DIM);
+        }
         addRow(card, "Replace Home", prefs.isHijackEnabled() ? "on" : "off", DIM);
         homeButtonValue = addRow(card, "Home button", "", DIM);
-        // Only Fire OS 7 holds back a launch after Home.
+        // Fire OS 7 and older hold back a launch after Home.
         if (Build.VERSION.SDK_INT <= 28) homeDelayValue = addRow(card, "Home delay", "", DIM);
         // Somebody else may have changed the alarm setting. The next Home press would put it
         // back, so do that now, or the row below shows a delay that is not there.
-        if (bound) HijackService.onHomeOptionsChanged(this);
+        if (serviceBound) HijackService.onHomeOptionsChanged(this);
         updateHomeRows(prefs);
         addRow(card, "Launch on boot", prefs.getLaunchOnBoot() ? "on" : "off", DIM);
-        addButtonAppsRow(card);
+        if (!usesHomeService) addButtonAppsRow(card);
 
         return card;
+    }
+
+    private void addAccessibilityRows(LinearLayout card) {
+        boolean bound = serviceBound;
+        addRow(card, "Accessibility", bound ? "BOUND" : "NOT BOUND",
+                bound ? OK_GREEN : BAD_RED);
+
+        // Setting vs. actually-bound: a mismatch (set but not bound) is the
+        // signature of a firmware/profile-owner lockdown, so flag it red.
+        boolean inSettings = AccessibilityHelper.isOurServiceEnabled(this);
+        addRow(card, "In settings", inSettings ? "enabled" : "off",
+                (inSettings == bound) ? DIM : BAD_RED);
+    }
+
+    private void addHomeServiceRows(LinearLayout card) {
+        String since = HomeService.runningSince();
+        addRow(card, "Background service", since != null ? "running since " + since : "stopped",
+                since != null ? OK_GREEN : BAD_RED);
+        boolean allowed = HomeService.isOverlayAllowed(this);
+        addRow(card, "Overlay permission", allowed ? "granted" : "missing",
+                allowed ? OK_GREEN : BAD_RED);
     }
 
     private void updateHomeRows(Prefs prefs) {
         // Whether this device tells the service about Home presses (HomePress). Needed
         // in reports from Fire OS builds we cannot test.
-        boolean announced = HijackService.homePressAnnounced();
-        homeButtonValue.setText(prefs.isOldHomeMethod() ? "old method"
+        boolean announced = usesHomeService
+                ? HomeService.homePressAnnounced() : HijackService.homePressAnnounced();
+        homeButtonValue.setText(!usesHomeService && prefs.isOldHomeMethod() ? "old method"
                 : announced ? "announced by Fire OS" : "no message yet");
         homeButtonValue.setTextColor(announced ? OK_GREEN : DIM);
         if (homeDelayValue != null) {
-            homeDelayValue.setText(HijackService.homeDelay(this, prefs));
+            homeDelayValue.setText(usesHomeService
+                    ? HomeService.homeDelay(this) : HijackService.homeDelay(this, prefs));
         }
     }
 
@@ -362,6 +385,7 @@ public class LogViewerActivity extends Activity {
      * their place (in normal type for readability): if the service is
      * bound there simply are no events yet; if it is not bound, this Fire
      * OS build blocks it, so there is nothing to record and nothing to fix.
+     * On Fire OS 6 the status rows above already say if something is missing.
      */
     private LinearLayout buildLogSection() {
         LinearLayout sec = new LinearLayout(this);
@@ -388,7 +412,7 @@ public class LogViewerActivity extends Activity {
         } else {
             log.setTextColor(DIM);
             log.setLineSpacing(dp(2), 1f);
-            log.setText(serviceBound
+            log.setText(serviceBound || usesHomeService
                     ? "No events captured yet. Press Home or open the target app, then reopen this screen."
                     : "This Fire OS build blocks third-party accessibility services (shown as \"NOT BOUND\" above), so Home on Fire's Home-button redirect never starts and has nothing to record. This is an Amazon firmware restriction, not a missing setting or a bug, so there is nothing to enable or fix here.");
         }
