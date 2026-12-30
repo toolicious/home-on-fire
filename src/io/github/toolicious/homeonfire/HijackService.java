@@ -8,6 +8,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.PixelFormat;
 import android.os.Build;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -312,6 +313,7 @@ public class HijackService extends AccessibilityService {
         keyFilter = new KeyFilter(this, prefs, mainHandler);
         keyFilter.onConnected(keyNeedForPackage(currentForegroundPkg));
         registerScreenOnReceiver();
+        takeBootStart();
         homeKeyWindow = new HomeKeyWindow(this, windowManager, mainHandler,
                 new HomeKeyWindow.Listener() {
                     @Override
@@ -324,6 +326,94 @@ public class HijackService extends AccessibilityService {
         mainHandler.postDelayed(new Runnable() {
             @Override public void run() { logSectionProbe(); }
         }, SECTION_PROBE_DELAY_MS);
+    }
+
+    /** Checks left for Amazon home already being in front after a boot, see {@link #checkBootFront}. */
+    private int bootChecksLeft;
+
+    private final Runnable bootFrontCheck = new Runnable() {
+        @Override public void run() { checkBootFront(); }
+    };
+
+    /**
+     * Right after a boot the service starts the target, not BOOT_COMPLETED, which comes
+     * about 40 s later (2026-12-30). This holds with the Home replacement off too. The
+     * first Amazon home window starts it, see {@link #handleAmazonHomeArrival}, and
+     * {@link #checkBootFront} covers an Amazon home that came up before we connected.
+     */
+    private void takeBootStart() {
+        String target = prefs.getTargetPackage();
+        boolean hasTarget = target != null && !target.isEmpty() && !target.equals(getPackageName());
+        int count = bootCount();
+        long sinceBoot = SystemClock.elapsedRealtime();
+        if (!BootReceiver.BOOT.onServiceConnected(prefs.getLaunchOnBoot(), hasTarget,
+                count >= 0 && count == prefs.getBootStartCount(), sinceBoot)) {
+            return;
+        }
+        if (count >= 0) prefs.setBootStartCount(count);
+        Log.i(TAG, "Boot (service): connected " + sinceBoot / 1000 + " s after power-on, "
+                + "starting " + target + " when Amazon home shows");
+        bootChecksLeft = BootStart.CHECKS;
+        mainHandler.removeCallbacks(bootFrontCheck);
+        mainHandler.postDelayed(bootFrontCheck, BootStart.CHECK_MS);
+    }
+
+    /** {@code Settings.Global.BOOT_COUNT}, or -1 where Fire OS does not have it. */
+    private int bootCount() {
+        if (Build.VERSION.SDK_INT < 24) return -1;
+        try {
+            return android.provider.Settings.Global.getInt(getContentResolver(),
+                    android.provider.Settings.Global.BOOT_COUNT, -1);
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
+    /**
+     * Amazon home can be up before the service connects and send no window after that
+     * (2026-12-30 17:00 and 17:02). Looks once a second whether it is in front, as long as
+     * the boot start is pending.
+     */
+    private void checkBootFront() {
+        String target = prefs.getTargetPackage();
+        if (target == null || target.isEmpty()) return;
+        String front = currentForegroundPackage();
+        boolean amazonHome = front != null && isAmazonHomePackage(front);
+        boolean isTarget = target.equals(front);
+        boolean appInFront = front != null && !amazonHome && !isTarget
+                && isLeanbackLaunchable(front);
+        switch (BootReceiver.BOOT.onFrontCheck(amazonHome, isTarget, appInFront,
+                SystemClock.elapsedRealtime())) {
+            case LAUNCH:
+                launchForBoot(target, "Boot (service): Amazon home was already in front");
+                break;
+            case TARGET_IN_FRONT:
+                Log.i(TAG, "Boot (service): " + target + " already in front");
+                break;
+            case APP_IN_FRONT:
+                Log.i(TAG, "Boot (service): " + front + " is in front, skipping the boot launch");
+                break;
+            case WAIT:
+                if (--bootChecksLeft > 0) {
+                    mainHandler.postDelayed(bootFrontCheck, BootStart.CHECK_MS);
+                }
+                break;
+            default:
+                break;
+        }
+    }
+
+    /** Starts the target for the boot. Fire OS 7 gets the loading screen as on a Home press. */
+    private void launchForBoot(String target, String reason) {
+        if (System.currentTimeMillis() < bypassUntil || System.currentTimeMillis() < holdUntil) {
+            BootReceiver.BOOT.cancel();
+            return;
+        }
+        if (launchTarget(target, reason)) {
+            BootReceiver.BOOT.onBootLaunched(SystemClock.elapsedRealtime());
+        } else {
+            BootReceiver.BOOT.cancel();
+        }
     }
 
     /** Home presses as Fire OS announces them, see {@link HomePress}. */
@@ -389,7 +479,7 @@ public class HijackService extends AccessibilityService {
         }
         // A real press. The guesses about Amazon home give way to it: a button launch in
         // its grace window, the Apps hand-over, the boot recovery.
-        BootReceiver.cancelHomeRecovery();
+        BootReceiver.onUserAction();
         pendingButtonApp = null;
         if (pendingReassert != null) mainHandler.removeCallbacks(pendingReassert);
         pendingReassert = null;
@@ -975,6 +1065,11 @@ public class HijackService extends AccessibilityService {
                 && !pkgStr.equals(prefs.getTargetPackage())) {
             // Whatever Amazon home shows up next comes from that app, not from a Home press.
             homePress.onOtherApp();
+            // An app opened right after a boot stays in front.
+            if (BootReceiver.isBootStartPending() && isLeanbackLaunchable(pkgStr)) {
+                BootReceiver.BOOT.onAppOpened();
+                Log.i(TAG, "Boot (service): " + pkgStr + " opened, no boot launch over it");
+            }
         }
         if (prefs.isSkipKeysInApps()) {
             keyFilter.onWindow(keyNeedForWindow(pkgStr, clsStr), pkgStr + "/" + clsStr);
@@ -1043,7 +1138,7 @@ public class HijackService extends AccessibilityService {
         }
 
         if (isLongPressPanel(pkgStr, clsStr)) {
-            BootReceiver.cancelHomeRecovery();
+            BootReceiver.onUserAction();
             handleQuickSettingsLongPress();
             return;
         }
@@ -1430,12 +1525,12 @@ public class HijackService extends AccessibilityService {
             return;
         }
 
-        // With the Home replacement off, only the boot launch can still bring the target
-        // back (BootReceiver). It waits for the mapped-button checks above and the Apps
-        // check below, because neither button leaves a key press behind that would have
+        // With the Home replacement off, only the boot start can still bring the target
+        // (BootStart). It waits for the mapped-button checks above and the Apps check
+        // below, because neither button leaves a key press behind that would have
         // canceled it.
         boolean hijackOn = prefs.isHijackEnabled();
-        if (!hijackOn && !BootReceiver.isHomeRecoveryPending()) return;
+        if (!hijackOn && !BootReceiver.isBootStartPending()) return;
 
         String target = prefs.getTargetPackage();
         if (target == null || target.isEmpty() || target.equals(getPackageName())) return;
@@ -1443,7 +1538,7 @@ public class HijackService extends AccessibilityService {
         // The Apps button with nothing bound to it. The user asked for Amazon's Apps
         // screen, not for Home, so leave them there.
         if (appsHandover) {
-            BootReceiver.cancelHomeRecovery();
+            BootReceiver.onUserAction();
             if (prefs.isVerboseLogging()) {
                 Log.i(TAG, "Apps screen, not a Home press ("
                         + (appsSection ? "section markers, " : "")
@@ -1452,13 +1547,20 @@ public class HijackService extends AccessibilityService {
             return;
         }
 
-        // Fire OS can put Amazon home over the boot launch about 10 s later (Fire OS
-        // 7.7.1.8, PR #17). With the Home replacement on, the redirect below covers that
-        // like any Home press, so the pending recovery is only used up here.
-        boolean bootRecovery = BootReceiver.consumeHomeRecovery();
+        // The first Amazon home window after the service connected at boot starts the
+        // target, with the Home replacement on or off (BootStart). Fire OS can put Amazon
+        // home over that start, or over the one from BOOT_COMPLETED, about 10 s later
+        // (Fire OS 7.7.1.8, PR #17). With the Home replacement on, the redirect below
+        // covers that like any Home press, so the pending recovery is only used up here.
+        BootStart.Stage boot = BootReceiver.BOOT.takeAmazonHome(SystemClock.elapsedRealtime());
+        if (boot == BootStart.Stage.START && prefs.getLaunchOnBoot()) {
+            launchForBoot(target, "Boot (service): Amazon home came up");
+            return;
+        }
         if (!hijackOn) {
-            if (bootRecovery && prefs.getLaunchOnBoot() && now >= bypassUntil) {
-                launchTarget(target, "Amazon Home covered the boot launch");
+            if (boot == BootStart.Stage.RECOVER && prefs.getLaunchOnBoot()
+                    && now >= bypassUntil) {
+                launchTarget(target, "Boot: Amazon Home covered the boot launch");
             }
             return;
         }
@@ -1691,7 +1793,7 @@ public class HijackService extends AccessibilityService {
         // action and must redirect even right after an escape-to-Amazon-home (which sets
         // the bypass to hold back the AUTO hijack, not explicit presses). The debounce
         // only dedups the several window events a single press emits.
-        BootReceiver.cancelHomeRecovery();
+        BootReceiver.onUserAction();
         long now = System.currentTimeMillis();
         if (now - lastHijackAt < HIJACK_DEBOUNCE_MS) {
             if (prefs.isVerboseLogging()) {
@@ -1761,7 +1863,7 @@ public class HijackService extends AccessibilityService {
 
     /** As {@link #handleWindowLaunch} but the slot's action is "go to Amazon home". */
     private void handleWindowAmazon() {
-        BootReceiver.cancelHomeRecovery();
+        BootReceiver.onUserAction();
         long now = System.currentTimeMillis();
         if (now - lastHijackAt < HIJACK_DEBOUNCE_MS) return;
         redirectToAmazonHome("Mapped app button to Amazon home");
@@ -1946,7 +2048,7 @@ public class HijackService extends AccessibilityService {
         boolean isUp = event.getAction() == KeyEvent.ACTION_UP;
 
         if (isDown) {
-            BootReceiver.cancelHomeRecovery();
+            BootReceiver.onUserAction();
             trackKeyState(keyCode);
         }
         keyFilter.onKey(event);
@@ -2178,6 +2280,8 @@ public class HijackService extends AccessibilityService {
             // caller can forget to set it.
             lastHijackAt = System.currentTimeMillis();
             lastLaunchedPkg = target;
+            // BOOT_COMPLETED holds back once the service has started the target.
+            if (asTarget) BootReceiver.BOOT.onTargetLaunched(SystemClock.elapsedRealtime());
             // Clear any active long-press bypass window. We've just
             // explicitly taken the user back into the target, so the
             // "stay on Amazon home" intent from a prior long-press is
@@ -3035,6 +3139,7 @@ public class HijackService extends AccessibilityService {
             homeKeyWindow.stop();
             homeKeyWindow = null;
         }
+        if (mainHandler != null) mainHandler.removeCallbacks(bootFrontCheck);
         if (screenOnReceiver != null) {
             try {
                 unregisterReceiver(screenOnReceiver);

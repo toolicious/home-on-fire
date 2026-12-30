@@ -19,25 +19,26 @@ import android.util.Log;
  * (the config UI grays launch-on-boot out as a dependency of the
  * service, so the two must agree); otherwise we do nothing and the
  * standard Amazon boot flow proceeds.
+ *
+ * The service usually starts the target half a minute earlier, see
+ * {@link BootStart}. This receiver is the fallback for when it could not.
  */
 public class BootReceiver extends BroadcastReceiver {
-    private static final long HOME_RECOVERY_WINDOW_MS = 30_000L;
-    private static long recoverHomeUntil;
+    /** The boot start, shared with {@link HijackService}, which runs in the same process. */
+    static final BootStart BOOT = new BootStart();
 
-    static void cancelHomeRecovery() {
-        recoverHomeUntil = 0;
+    /**
+     * A key, a Home press, a mapped button or the long press: the boot start is over, and
+     * BOOT_COMPLETED does not start the target over what the user chose.
+     */
+    static void onUserAction() {
+        BOOT.onUserAction(SystemClock.elapsedRealtime());
     }
 
-    static boolean isHomeRecoveryPending() {
-        return recoverHomeUntil > SystemClock.elapsedRealtime();
+    /** True while an Amazon home window may still start the target for the boot. */
+    static boolean isBootStartPending() {
+        return BOOT.pending(SystemClock.elapsedRealtime()) != BootStart.Stage.NONE;
     }
-
-    static boolean consumeHomeRecovery() {
-        boolean pending = isHomeRecoveryPending();
-        cancelHomeRecovery();
-        return pending;
-    }
-
 
     @Override
     public void onReceive(Context ctx, Intent intent) {
@@ -62,14 +63,26 @@ public class BootReceiver extends BroadcastReceiver {
         // keeps it. Only a user-facing app (one with a Leanback entry) counts, so
         // Amazon's own screens shown during boot do not hold the launch back.
         String front = HijackService.trackedFrontPackage();
-        if (target.equals(front)) {
-            Log.i(HijackService.TAG, "Boot: target already in front");
-            return;
-        }
-        if (front != null && !HijackService.isAmazonHomePackage(front)
-                && pm.getLeanbackLaunchIntentForPackage(front) != null) {
-            Log.i(HijackService.TAG, "Boot: " + front + " is in front, skipping the boot launch");
-            return;
+        boolean amazonHome = front != null && HijackService.isAmazonHomePackage(front);
+        boolean appInFront = front != null && !amazonHome && !target.equals(front)
+                && pm.getLeanbackLaunchIntentForPackage(front) != null;
+        switch (BOOT.onBootCompleted(target.equals(front), appInFront, amazonHome)) {
+            case TARGET_IN_FRONT:
+                Log.i(HijackService.TAG, "Boot (BOOT_COMPLETED): target already in front");
+                return;
+            case APP_IN_FRONT:
+                Log.i(HijackService.TAG, "Boot (BOOT_COMPLETED): " + front
+                        + " is in front, skipping the boot launch");
+                return;
+            case LEFT_TO_SERVICE:
+                // 16:57:01 on 2026-12-30: a second start here threw the user out of the
+                // device settings, 36 s after the service had started the target.
+                Log.i(HijackService.TAG, "Boot (BOOT_COMPLETED): the service already started "
+                        + target + ", " + (front != null ? front : "no window") + " in front,"
+                        + " nothing to do");
+                return;
+            default:
+                break;
         }
 
         // Mirror HijackService.launchTarget: the target's home page, and CATEGORY_HOME
@@ -77,15 +90,15 @@ public class BootReceiver extends BroadcastReceiver {
         // target instead of falling through to the Amazon launcher.
         try {
             if (!TargetIntents.start(ctx, target, true, true)) {
-                Log.w(HijackService.TAG, "Boot: target not launchable: " + target);
+                Log.w(HijackService.TAG, "Boot (BOOT_COMPLETED): target not launchable: " + target);
                 return;
             }
             // Fire OS can finish starting Amazon Home after accepting this launch.
             // Let the accessibility service recover once if it sees that handoff.
-            recoverHomeUntil = SystemClock.elapsedRealtime() + HOME_RECOVERY_WINDOW_MS;
-            Log.i(HijackService.TAG, "Boot: launched " + target);
+            BOOT.onBootLaunched(SystemClock.elapsedRealtime());
+            Log.i(HijackService.TAG, "Boot (BOOT_COMPLETED): launched " + target);
         } catch (Exception e) {
-            Log.e(HijackService.TAG, "Boot: failed to launch " + target, e);
+            Log.e(HijackService.TAG, "Boot (BOOT_COMPLETED): failed to launch " + target, e);
         }
     }
 }

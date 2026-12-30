@@ -134,6 +134,20 @@ public class Prefs {
         sp.edit().putBoolean(KEY_SKIP_KEYS_IN_APPS, enabled).apply();
     }
 
+    private static final String KEY_BOOT_START_COUNT = "boot_start_count";
+
+    /**
+     * {@code Settings.Global.BOOT_COUNT} of the boot whose start the service took, so a
+     * service that connects again in the same boot (an update, a toggle) leaves it alone.
+     */
+    public int getBootStartCount() {
+        return sp.getInt(KEY_BOOT_START_COUNT, -1);
+    }
+
+    public void setBootStartCount(int count) {
+        sp.edit().putInt(KEY_BOOT_START_COUNT, count).apply();
+    }
+
     // KEY_APPS_REDIRECT is legacy: the old standalone "Replace Apps button" toggle. It
     // is only read once by maybeMigrateAppsToMap() to fold that setting into the launcher
     // slot, then cleared. No runtime code consumes it anymore.
