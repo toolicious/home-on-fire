@@ -57,7 +57,6 @@
 
     <string name="switch_boot">Launch on boot</string>
     <string name="switch_boot_tip">Open the target app automatically when the device boots or wakes from standby.</string>
-    <string name="switch_boot_tip_fos6">Open the target app automatically when the device boots or wakes from standby. Fire OS 6 only tells apps about a boot a little over a minute after power-on, so the Amazon home screen shows until then. If you open another app in the meantime, it stays in front.</string>
     <string name="switch_menu_lp">☰ Menu long-press opens this config screen</string>
     <string name="switch_menu_lp_tip">Hold the ☰ Menu button for half a second to open this config screen. This works in your launcher and on Amazon\'s own screens, not in other apps.</string>
     <string name="switch_keys">Fix volume or sound problems</string>

@@ -14,6 +14,10 @@ package io.github.toolicious.homeonfire;
  *    first. Without a task of our own the home screen would come first here too, so then
  *    the answer is {@link Answer#UNKNOWN}.
  *
+ * On the stick the answer was {@link Answer#NO} with Amazon home in front (2026-12-30, the
+ * only case so far), so Fire OS 6 may leave the home screen out. HomeService logs the whole
+ * list to find that out.
+ *
  * Android 5 sorts the entries by when they were last used, whatever is in front, so there
  * the answer is always {@link Answer#UNKNOWN}.
  *

@@ -12,6 +12,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.database.ContentObserver;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
@@ -24,7 +25,6 @@ import android.view.WindowManager;
 
 import java.text.SimpleDateFormat;
 import java.util.Date;
-import java.util.List;
 import java.util.Locale;
 
 /**
@@ -35,13 +35,14 @@ import java.util.Locale;
  *    system alert window it needs the permission SYSTEM_ALERT_WINDOW, granted via adb.
  *  - {@link HomePress} decides each press, as on Fire OS 8, and {@link JumpActivity} starts
  *    the launcher without the 5 s wait. {@link TaskLaunch} covers the case that this fails.
- *  - After a boot ({@link BootCheck}) and on wake from standby the launcher starts if Amazon
- *    home is surely in front ({@link FrontCheck}).
+ *  - After a boot ({@link HomeBootReceiver}) the launcher starts as soon as Amazon home is
+ *    ready ({@link BootCheck}), and on wake from standby if Amazon home is surely in front
+ *    ({@link FrontCheck}).
  *
  * Everything that needs key events or the window in front is not available here: mapped
  * buttons, the Menu long press and the long-press escape.
  *
- * The manifest enables this service, {@link JumpActivity} and {@link UpdateReceiver} up to
+ * The manifest enables this service, {@link JumpActivity} and the two receivers up to
  * Android 7.1 only. If the accessibility service does connect on such a device, it takes
  * over and this service stops.
  *
@@ -56,7 +57,6 @@ public final class HomeService extends Service implements HomeKeyWindow.Listener
     private static final int LAST_SDK = 25;
 
     private static final String EXTRA_REASON = "reason";
-    private static final String REASON_BOOT = "boot";
     private static final int NOTIFICATION_ID = 1;
 
     /** Delay between SCREEN_ON and the look at what is in front, as in HijackService. */
@@ -65,6 +65,8 @@ public final class HomeService extends Service implements HomeKeyWindow.Listener
     private static final long WAKE_PRESS_MS = 2_000L;
     /** At most one try in this time to put our own task in place. */
     private static final long CREATE_INTERVAL_MS = 10_000L;
+    /** More tasks than Fire OS returns to us. */
+    private static final int MAX_TASKS = 20;
 
     private static final long NEVER = Long.MIN_VALUE / 2;
 
@@ -88,6 +90,8 @@ public final class HomeService extends Service implements HomeKeyWindow.Listener
     private long pressAt = NEVER;
     /** The current start repeats an earlier one for the same press. */
     private boolean again;
+    /** Why the current start goes out after a boot. Null for a Home press. */
+    private BootCheck.Reason bootReason;
     private long createdAt = NEVER;
     /** Why our own task is being put in place, null otherwise. */
     private String createReason;
@@ -95,6 +99,11 @@ public final class HomeService extends Service implements HomeKeyWindow.Listener
     /** Whether this service redirects Home on this device, and not the accessibility service. */
     static boolean isUsed() {
         return Build.VERSION.SDK_INT <= LAST_SDK && !HijackService.isConnected();
+    }
+
+    /** Whether it does that and is switched on. */
+    static boolean isOn(Context ctx) {
+        return isUsed() && new Prefs(ctx).isHomeServiceOn();
     }
 
     /** Before Android 6 the permission comes with the installation. */
@@ -109,18 +118,17 @@ public final class HomeService extends Service implements HomeKeyWindow.Listener
     static void sync(Context ctx, String reason) {
         if (Build.VERSION.SDK_INT > LAST_SDK) return;
         Intent i = new Intent(ctx, HomeService.class);
-        if (isUsed() && new Prefs(ctx).isHomeServiceOn()) {
+        if (isOn(ctx)) {
             ctx.startService(i.putExtra(EXTRA_REASON, reason));
         } else {
             ctx.stopService(i);
         }
     }
 
-    /** BOOT_COMPLETED. Returns true if this service takes care of the boot. */
-    static boolean onBootCompleted(Context ctx) {
-        if (!isUsed() || !new Prefs(ctx).isHomeServiceOn()) return false;
-        sync(ctx, REASON_BOOT);
-        return true;
+    /** For the log. The clock of a stick jumps during a boot, so it does not help there. */
+    static String sincePowerOn() {
+        return String.format(Locale.US, "%.1f s after power-on",
+                SystemClock.elapsedRealtime() / 1000f);
     }
 
     /** Log screen: when the service was started, or null if it is not running. */
@@ -167,19 +175,19 @@ public final class HomeService extends Service implements HomeKeyWindow.Listener
         if (startedAt == 0L) {
             startedAt = SystemClock.elapsedRealtime();
             sInstance = this;
-            Log.i(TAG, "Background service connected (" + reason + "), "
-                    + startedAt / 1000 + " s after power-on");
+            Log.i(TAG, "Background service connected (" + reason + "), " + sincePowerOn());
             AppInfo.logIdentity(this, TAG, "Background service");
         }
-        if (REASON_BOOT.equals(reason)) boot.onBootCompleted(now());
         applyPermission();
-        if (window != null) restoreOwnTask(reason);
-        // Our own task was there already, so nobody else triggers this.
-        if (createReason == null) checkBoot();
+        if (HomeBootReceiver.LOCKED_BOOT.equals(reason) || HomeBootReceiver.BOOT.equals(reason)) {
+            onBoot(reason);
+        }
+        restoreOwnTask(reason);
         return START_STICKY;
     }
 
     @Override public void onDestroy() {
+        getContentResolver().unregisterContentObserver(readyObserver);
         handler.removeCallbacksAndMessages(null);
         taskLaunch.cancel();
         if (Build.VERSION.SDK_INT >= 23) appOps().stopWatchingMode(permissionListener);
@@ -293,12 +301,19 @@ public final class HomeService extends Service implements HomeKeyWindow.Listener
             Log.i(TAG, "Fire OS announces Home presses");
         }
         pressAt = uptimeAt;
-        boot.onHomePress();
         cancelLaunch();
         final String target = target();
         String second = kind == HomePress.Kind.DOUBLE ? " " + gap + "ms after the last" : "";
-        switch (press.decide(kind, prefs.isHijackEnabled(), target != null, false, false, false,
-                false, uptimeAt)) {
+        HomePress.Outcome outcome = press.decide(kind, prefs.isHijackEnabled(), target != null,
+                false, false, false, false, uptimeAt);
+        boolean launch = outcome == HomePress.Outcome.LAUNCH;
+        if (boot.onHomePress(launch)) {
+            Log.i(TAG, "Home press" + second + " during the boot: "
+                    + (launch ? "launching once Amazon home is ready" : "staying on Amazon home"));
+            return;
+        }
+        bootReason = null;
+        switch (outcome) {
             case LAUNCH:
                 Log.i(TAG, "Home press");
                 pendingLaunch = new Runnable() {
@@ -333,8 +348,11 @@ public final class HomeService extends Service implements HomeKeyWindow.Listener
         handler.removeCallbacks(recheck);
     }
 
-    private String sincePress() {
-        return (now() - pressAt) + "ms after the Home press";
+    /** When the current start goes out, for the log. */
+    private String launchTime() {
+        return bootReason != null
+                ? sincePowerOn() + " (boot, " + bootReason + ")"
+                : (now() - pressAt) + "ms after the Home press";
     }
 
     // --- The launch, see TaskLaunch -------------------------------------------------------
@@ -375,11 +393,12 @@ public final class HomeService extends Service implements HomeKeyWindow.Listener
     }
 
     private void launchFrom(JumpActivity from) {
+        boolean created = createReason != null;
+        if (created) Log.i(TAG, "Our own task is ready (" + createReason + ")");
+        createReason = null;
         String app = taskLaunch.onTaskInFront();
         if (app == null) {
-            if (createReason != null) {
-                Log.i(TAG, "Our own task is ready (" + createReason + ")");
-            } else if (prefs.isVerboseLogging()) {
+            if (!created && prefs.isVerboseLogging()) {
                 Log.i(TAG, "Our own task came to the front, nothing to start");
             }
             return;
@@ -392,21 +411,13 @@ public final class HomeService extends Service implements HomeKeyWindow.Listener
             return;
         }
         if (!start(from, app, (again ? "Amazon home was still in front. " : "") + "Launched "
-                + app + " " + sincePress())) {
+                + app + " " + launchTime())) {
             return;
         }
         taskLaunch.onStarted(now());
-        if (again) return;
+        if (again || bootReason != null) return;
         press.onLaunched(now());
         if (press.recheckArmed()) handler.postAtTime(recheck, press.recheckAt());
-    }
-
-    /** {@link JumpActivity} went back. */
-    static void onOwnTaskBack() {
-        HomeService svc = sInstance;
-        if (svc == null) return;
-        svc.createReason = null;
-        svc.checkBoot();
     }
 
     private final Runnable launchTimeout = new Runnable() {
@@ -417,8 +428,8 @@ public final class HomeService extends Service implements HomeKeyWindow.Listener
             // background, so our own task is back without showing up over the launcher.
             restoreOwnTask("fallback");
             start(HomeService.this, app, "Our own task did not come to the front within "
-                    + TaskLaunch.WAIT_MS + "ms. Launched " + app + " directly " + sincePress()
-                    + ", Fire OS can hold that for up to 5 s");
+                    + TaskLaunch.WAIT_MS + "ms. Launched " + app + " directly " + launchTime()
+                    + ", Fire OS can hold that for up to 5 s after a Home press");
             restoreOwnTaskLater();
         }
     };
@@ -426,7 +437,8 @@ public final class HomeService extends Service implements HomeKeyWindow.Listener
     /** Checks on our own task again when Android no longer holds new starts back. */
     private void restoreOwnTaskLater() {
         handler.removeCallbacks(restoreOwnTask);
-        handler.postAtTime(restoreOwnTask, pressAt + TaskLaunch.RESTORE_MS);
+        handler.postAtTime(restoreOwnTask,
+                (bootReason != null ? now() : pressAt) + TaskLaunch.RESTORE_MS);
     }
 
     private final Runnable restoreOwnTask = new Runnable() {
@@ -455,9 +467,12 @@ public final class HomeService extends Service implements HomeKeyWindow.Listener
         }
     }
 
-    /** Puts our own task in place if it is missing. */
+    /** Puts our own task in place if it is missing. After a boot, Amazon home comes first. */
     private void restoreOwnTask(String reason) {
-        if (now() - createdAt < CREATE_INTERVAL_MS || JumpActivity.find(this) != null) return;
+        if (window == null || boot.isWaiting() || now() - createdAt < CREATE_INTERVAL_MS
+                || JumpActivity.find(this) != null) {
+            return;
+        }
         createdAt = now();
         createReason = reason;
         try {
@@ -468,19 +483,86 @@ public final class HomeService extends Service implements HomeKeyWindow.Listener
         }
     }
 
+    // --- The start after a boot, see BootCheck --------------------------------------------
+
+    private void onBoot(String message) {
+        boolean first = !boot.seen();
+        // Before the first look at the value, so that no change gets lost.
+        if (first) {
+            getContentResolver().registerContentObserver(
+                    Settings.Secure.getUriFor(BootCheck.SETTING), false, readyObserver);
+        }
+        String value = readySetting();
+        Log.i(TAG, "Boot: " + BootCheck.SETTING + " is " + value + " at " + message);
+        BootCheck.Reason reason = boot.onBoot(HomeBootReceiver.BOOT.equals(message), value);
+        if (first) handler.postDelayed(bootTimeout, boot.waitMs());
+        if (reason != null) launchForBoot(reason);
+    }
+
+    private String readySetting() {
+        return Settings.Secure.getString(getContentResolver(), BootCheck.SETTING);
+    }
+
+    private final ContentObserver readyObserver = new ContentObserver(handler) {
+        @Override public void onChange(boolean selfChange) {
+            String value = readySetting();
+            Log.i(TAG, "Boot: " + BootCheck.SETTING + " changed to " + value + " "
+                    + sincePowerOn());
+            BootCheck.Reason reason = boot.onChange(value);
+            handler.removeCallbacks(bootTimeout);
+            if (reason != null) {
+                getContentResolver().unregisterContentObserver(this);
+                launchForBoot(reason);
+            } else {
+                handler.postDelayed(bootTimeout, boot.waitMs());
+            }
+        }
+    };
+
+    private final Runnable bootTimeout = new Runnable() {
+        @Override public void run() {
+            getContentResolver().unregisterContentObserver(readyObserver);
+            BootCheck.Reason reason = boot.onTimeout();
+            if (reason != null) launchForBoot(reason);
+        }
+    };
+
+    /** Puts our own task in place, which then starts the launcher. */
+    private void launchForBoot(BootCheck.Reason reason) {
+        // Only for the log: Amazon home is in front now, so this shows whether Fire OS lists it.
+        amazonHomeInFront("at the end of the boot");
+        String target = target();
+        if (window != null && target != null && boot.wantsLauncher(prefs.getLaunchOnBoot())) {
+            again = false;
+            bootReason = reason;
+            taskLaunch.begin(target);
+            handler.postDelayed(launchTimeout, TaskLaunch.WAIT_MS);
+            movedToFront = 0;
+            if (JumpActivity.find(this) != null) moveToFront.run();
+        } else {
+            Log.i(TAG, "Boot: no launch (" + reason + ")");
+        }
+        restoreOwnTask("boot");
+    }
+
     // --- What is in front -----------------------------------------------------------------
 
     /**
-     * Whether Amazon home is in front, see {@link FrontCheck}. Always logged with the
-     * activity Fire OS returned, because Amazon may have changed what it returns.
+     * Whether Amazon home is in front, see {@link FrontCheck}. Always logged with all
+     * activities Fire OS returned, because Amazon may have changed what it returns.
      */
     @SuppressWarnings("deprecation") // the replacement needs an accessibility service
     private FrontCheck.Answer amazonHomeInFront(String when) {
         ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
         ComponentName top = null;
+        StringBuilder all = new StringBuilder();
         try {
-            List<ActivityManager.RunningTaskInfo> tasks = am.getRunningTasks(1);
-            if (tasks != null && !tasks.isEmpty()) top = tasks.get(0).topActivity;
+            for (ActivityManager.RunningTaskInfo task : am.getRunningTasks(MAX_TASKS)) {
+                if (all.length() == 0) top = task.topActivity;
+                else all.append(", ");
+                all.append(task.topActivity != null
+                        ? task.topActivity.flattenToShortString() : "?");
+            }
         } catch (RuntimeException e) {
             Log.w(TAG, "Fire OS did not say what is in front", e);
         }
@@ -490,8 +572,8 @@ public final class HomeService extends Service implements HomeKeyWindow.Listener
         FrontCheck.Answer answer = FrontCheck.amazonHome(Build.VERSION.SDK_INT, ownTask,
                 top != null, amazonHome);
         Log.i(TAG, "Amazon home in front " + when + "? " + answer + " ("
-                + (top != null ? top.flattenToShortString() : "nothing returned")
-                + (ownTask ? "" : ", our own task is missing") + ")");
+                + (all.length() > 0 ? all : "nothing returned") + ")"
+                + (ownTask ? "" : ", our own task is missing"));
         return answer;
     }
 
@@ -506,24 +588,6 @@ public final class HomeService extends Service implements HomeKeyWindow.Listener
             launchThroughOwnTask(target);
         }
     };
-
-    private void checkBoot() {
-        if (!boot.pending(now())) return;
-        String target = target();
-        boolean launchOnBoot = prefs.getLaunchOnBoot() && window != null;
-        FrontCheck.Answer front = launchOnBoot && target != null
-                ? amazonHomeInFront("after the boot") : FrontCheck.Answer.UNKNOWN;
-        switch (boot.decide(launchOnBoot, target != null, front, now())) {
-            case START:
-                start(this, target, "Boot (BOOT_COMPLETED): launched " + target);
-                break;
-            case OFF:
-                break;
-            default:
-                Log.i(TAG, "Boot (BOOT_COMPLETED): no launch");
-                break;
-        }
-    }
 
     private final BroadcastReceiver screenReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
@@ -540,7 +604,8 @@ public final class HomeService extends Service implements HomeKeyWindow.Listener
             if (!((PowerManager) getSystemService(POWER_SERVICE)).isInteractive()) return;
             String target = target();
             if (window == null || target == null || !prefs.isHijackEnabled()
-                    || !prefs.getLaunchOnBoot() || now() - pressAt < WAKE_PRESS_MS) {
+                    || !prefs.getLaunchOnBoot() || boot.isWaiting()
+                    || now() - pressAt < WAKE_PRESS_MS) {
                 return;
             }
             if (amazonHomeInFront("after the wake-up") != FrontCheck.Answer.YES) return;

@@ -495,8 +495,7 @@ public class MainActivity extends Activity {
         if (!usesHomeService) addLaunchKeyRow(content);
         bootSwitch = makeSwitchRow(content,
                 getString(R.string.switch_boot),
-                getString(usesHomeService
-                        ? R.string.switch_boot_tip_fos6 : R.string.switch_boot_tip),
+                getString(R.string.switch_boot_tip),
                 prefs.getLaunchOnBoot(),
                 prefToggle(new PrefSetter() {
                     @Override public void set(boolean v) { prefs.setLaunchOnBoot(v); }

@@ -80,7 +80,6 @@ public final class JumpActivity extends Activity {
         HomeService.onOwnTaskInFront(this);
         moveTaskToBack(true);
         overridePendingTransition(0, 0);
-        HomeService.onOwnTaskBack();
     }
 
     @Override protected void onPause() {

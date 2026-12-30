@@ -109,6 +109,18 @@
             android:stateNotNeeded="true"
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|density|fontScale|locale|layoutDirection" />
 
+        <!-- The priority puts it ahead of the receivers that take several seconds. -->
+        <receiver
+            android:name=".HomeBootReceiver"
+            android:directBootAware="true"
+            android:enabled="@bool/home_service_available"
+            android:exported="false">
+            <intent-filter android:priority="10000">
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
         <receiver
             android:name=".UpdateReceiver"
             android:enabled="@bool/home_service_available"

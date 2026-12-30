@@ -47,8 +47,8 @@ public class BootReceiver extends BroadcastReceiver {
             return;
         }
 
-        // Fire OS 6: that service starts the target, once it knows what is in front.
-        if (HomeService.onBootCompleted(ctx)) return;
+        // Fire OS 6: HomeBootReceiver came first and started that service, which does the rest.
+        if (HomeService.isOn(ctx)) return;
 
         Prefs prefs = new Prefs(ctx);
         if (!prefs.getLaunchOnBoot()) return;
