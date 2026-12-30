@@ -48,7 +48,7 @@
     <string name="switch_boot">Launch on boot</string>
     <string name="switch_boot_tip">Open the target app automatically when the device boots or wakes from standby.</string>
     <string name="switch_menu_lp">☰ Menu long-press opens this config screen</string>
-    <string name="switch_menu_lp_tip">Hold the ☰ Menu button for half a second to open this config screen.</string>
+    <string name="switch_menu_lp_tip">Hold the ☰ Menu button for half a second to open this config screen. This works in your launcher and on Amazon\'s own screens, not in other apps.</string>
     <string name="switch_keys">Fix volume or sound problems</string>
     <string name="switch_keys_tip">Turn this on if the volume only changes by one step when you hold the button, or if an app loses its sound. Home on Fire then reads the remote only in your launcher and on Amazon\'s own screens. Mapped color, number and media buttons stop working in other apps.</string>
     <!-- Instant launcher shortcuts: reach the target without going through the
