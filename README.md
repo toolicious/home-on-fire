@@ -98,17 +98,26 @@ analytics, no data collection of any kind. See
 
 **<ins>Fire OS 8</ins>: Supported**<br>
 Built and tested on Fire OS 8.1.7.4 to 8.1.8.5 on an Amazon Ember
-TV. Should also work on older Fire OS 8.x builds out of the box. The app targets Android API 34 with a
-minimum of API 21.
+TV. Users report it working on 8.1.8.6 as well. Should also work on
+older Fire OS 8.x builds out of the box. The app targets Android API 34
+with a minimum of API 21.
+
+**<ins>Fire OS 14</ins>: Works, based on user reports**<br>
+Reports cover Fire TVs from TCL and Insignia. We don't have one of these
+TVs to test on. Holding <kbd>⌂ Home</kbd> also opens the TV's quick
+settings there. If that gets in the way, turn off the long-press escape.
+If holding a volume button only changes the volume by one step, turn on
+**Don't read buttons in other apps**. If the Accessibility service
+switch doesn't stay on, run this once:
+`adb shell appops set io.github.toolicious.homeonfire ACCESS_RESTRICTED_SETTINGS allow`
 
 **<ins>Fire OS 7</ins>: Supported**<br>
-Verified on Fire OS 7.7.1.4 to 7.7.1.7, confirmed across community
-reports. Android 9 holds a Home-triggered launch for up to 5 seconds
-(the app-switch lock), so your target appears a few seconds late; Home on
-Fire covers the wait with a loading animation (or a plain black screen)
-that fades into your launcher. Key-code shortcuts (see
-[Features](#features)) skip the delay and open instantly. Fire OS 8 has
-no such delay.
+Confirmed by users on Fire OS 7.7.1.3 to 7.7.1.8. Android 9 holds a
+Home-triggered launch for up to 5 seconds (the app-switch lock), so your
+target appears a few seconds late; Home on Fire covers the wait with a
+loading animation (or a plain black screen) that fades into your
+launcher. Key-code shortcuts (see [Features](#features)) skip the delay
+and open instantly. Fire OS 8 has no such delay.
 
 <p align="center">
   <img src="docs/loading-animation.png" alt="Home on Fire loading animation" width="640"><br>
@@ -157,7 +166,7 @@ it stays the OS-level home activity.
 |---|---|
 | **Replace <kbd>⌂ Home</kbd> button** | Short-press in a third-party app opens your target instead of Amazon home. <kbd>↩ Back</kbd> or <kbd>◉ OK</kbd> on the focused Home icon returns to target. |
 | **Escape to Amazon home** | Long-press <kbd>⌂ Home</kbd> (most reliable) or double-press it about half a second apart to reach the real Amazon home. Each can be turned off separately. |
-| **Launch on boot** | Optionally launches the target app right after device boot and on wake from standby, so the device shows your launcher instead of Amazon home in both cases. |
+| **Launch on boot** | Optionally launches the target app right after device boot and on wake from standby, so the device shows your launcher instead of Amazon home in both cases. An app you've already opened by then stays open. |
 | **<kbd>☰ Menu</kbd> long-press shortcut** | Hold the <kbd>☰ Menu</kbd> button for half a second from inside the target or any Amazon screen. Opens our config screen. |
 | **Don't read buttons in other apps** | Opt-in, off by default. Try it if holding a volume button only changes the volume by one step, or if an app loses its sound while Home on Fire is on. Home on Fire then reads the remote only in your launcher and on Amazon's own screens. In other apps, mapped key-code buttons stop working, and the <kbd>☰ Menu</kbd> long-press no longer opens the config screen from Amazon apps like Prime Video. On TVs, the Input button may open your launcher instead of the input list. <kbd>⌂ Home</kbd> and mapped app buttons keep working. |
 | **Map custom buttons** | Opt-in, off by default. Bind spare buttons: one to your launcher, one to Amazon home, and up to six **Custom** ones to any app. Key-code buttons (color, number, channel, media) are instant and reliable. App-opening buttons (<kbd>⊞ Apps</kbd>, Live TV, Netflix) are detected by what they open, so they flash briefly and a fast press or slow device can miss. <kbd>⊞ Apps</kbd> is also recognized by the menu entries on the Amazon screen, so it holds up even when its own window never appears. A button that only opens Amazon home (some Fire OS 8 Live TV buttons) can't be mapped, and the app says so. |
@@ -366,7 +375,8 @@ Defaults:
   The bundled keystore is in `.gitignore` for a reason.
 - The build script pushes the APK to a connected ADB device on
   success. Pass `-NoInstall` to skip that step, `-NoBump` to skip
-  the version bump (e.g. for purely cosmetic rebuilds).
+  the version bump (e.g. for purely cosmetic rebuilds). It also runs
+  the plain-Java checks in `test/` and stops if one fails.
 
 Manual pipeline if you'd rather not use the script:
 
@@ -408,12 +418,19 @@ Manual pipeline if you'd rather not use the script:
   key-code buttons have no such window.
 - **Buttons that only open Amazon home can't be mapped.** Some Fire OS 8 Live
   TV buttons open Amazon's home screen, not a distinct app, so it can't be
-  told from Home. The app shows a message if you try.
+  told from Home. The app shows a message if you try. If a branded button
+  such as Live TV or Prime Video sends you back to your launcher or can't
+  be mapped, check that debloating didn't disable the app it opens.
 - **⌂ Home can't redirect while Amazon home is already in front.** That
   includes Amazon's Apps screen. The redirect reacts to the launcher coming to
   the foreground. A launcher that is already there fires no such event. Press
   <kbd>◉ OK</kbd> or <kbd>↩ Back</kbd> on the highlighted Home button to get to
   your launcher.
+- **<kbd>⌂ Home</kbd> right after <kbd>◉ OK</kbd> can end on Amazon home.** A
+  Home press within 2 seconds of <kbd>◉ OK</kbd> in your launcher looks the
+  same as opening Amazon's Settings from there. Home on Fire leaves Amazon
+  home open in both cases. Press <kbd>◉ OK</kbd> or <kbd>↩ Back</kbd> on the
+  highlighted Home button to get back.
 
 ---
 
