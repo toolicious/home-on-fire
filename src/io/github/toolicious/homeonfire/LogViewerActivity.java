@@ -33,9 +33,12 @@ import java.util.List;
  * questions. Nothing leaves the device; reading our own log via logcat
  * needs no extra permission and only ever returns this app's own lines.
  *
- * Apart from the "Fix volume or sound problems" switch between the status and
- * the log (issue #14), the screen is read-only. It is built fully
- * programmatically, matching the rest of the app (no XML layouts, no AppCompat).
+ * Next to the status card sits a "Troubleshooting" column with switches for
+ * special cases, so far only "Fix volume or sound problems" (issue #14). Each
+ * shows just its name, and the bottom bar explains the focused one, as on the
+ * main screen. Apart from those switches the screen is read-only. It is built
+ * fully programmatically, matching the rest of the app (no XML layouts, no
+ * AppCompat).
  */
 @SuppressWarnings("deprecation")
 public class LogViewerActivity extends Activity {
@@ -48,6 +51,10 @@ public class LogViewerActivity extends Activity {
     private static final int LOG_FG   = 0xFFCAD2DA;
 
     private View okButton;
+    /** Left part of the bottom bar: the close hint, or the tip of the focused switch. */
+    private TextView hintView;
+    /** The "Fix volume or sound problems" row, target of UP from OK. */
+    private View keysRow;
     /** Whether our accessibility service is actually bound; drives both the status row and the empty-log message. */
     private boolean serviceBound;
 
@@ -68,8 +75,7 @@ public class LogViewerActivity extends Activity {
         content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(dp(28), dp(18), dp(28), dp(24));
 
-        content.addView(buildStatusCard());
-        content.addView(buildKeysOption());
+        content.addView(buildStatusRow());
         content.addView(buildLogSection());
 
         scroll.addView(content);
@@ -78,6 +84,9 @@ public class LogViewerActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
         root.addView(buildBottomBar());
+        // UP from OK always reaches the switch, and the ScrollView scrolls back up for it
+        // when the log is long. From the switch, DOWN scrolls the log and then reaches OK.
+        okButton.setNextFocusUpId(keysRow.getId());
 
         setContentView(root);
         if (okButton != null) okButton.requestFocus();
@@ -104,6 +113,41 @@ public class LogViewerActivity extends Activity {
         ver.setTextColor(0xFFF1C9C9);
         bar.addView(ver);
         return bar;
+    }
+
+    /**
+     * The status card on the left and the troubleshooting column on the right, about 60 to
+     * 40, so the log starts right below them. Both get the height of the taller one.
+     */
+    private LinearLayout buildStatusRow() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setBaselineAligned(false);
+        row.addView(buildStatusCard(), new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.MATCH_PARENT, 3f));
+        LinearLayout.LayoutParams right = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.MATCH_PARENT, 2f);
+        right.leftMargin = dp(14);
+        row.addView(buildTroubleshootingCard(), right);
+        return row;
+    }
+
+    /** Right column: a heading, then one row per switch for a special case. */
+    private LinearLayout buildTroubleshootingCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackgroundColor(CARD_BG);
+        card.setPadding(dp(12), dp(10), dp(12), dp(10));
+
+        TextView heading = new TextView(this);
+        heading.setText(R.string.log_troubleshooting);
+        heading.setTextSize(15);
+        heading.setTextColor(DIM);
+        heading.setPadding(dp(8), 0, dp(8), dp(6));
+        card.addView(heading);
+
+        card.addView(buildKeysOption());
+        return card;
     }
 
     /** Status block: one label/value row per diagnostic fact. */
@@ -193,16 +237,18 @@ public class LogViewerActivity extends Activity {
 
     /**
      * The "Fix volume or sound problems" switch (pref {@code skip_keys_in_apps}, issue
-     * #14). A focusable row like the switch rows on the main screen, with its
-     * explanation underneath instead of in a tooltip. OK toggles it. The screen opens
-     * with the focus on OK, so the row is one press of UP away.
+     * #14). A focusable row with the switch and its name, like the switch rows on the
+     * main screen. While it has the focus, the bottom bar shows its explanation. OK
+     * toggles it. The screen opens with the focus on OK, so the row is one press of UP
+     * away.
      */
     private LinearLayout buildKeysOption() {
         final Prefs prefs = new Prefs(this);
         final LinearLayout row = new LinearLayout(this);
+        row.setId(View.generateViewId());
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(20), dp(12), dp(20), dp(12));
+        row.setPadding(dp(8), dp(10), dp(8), dp(10));
         row.setFocusable(true);
         row.setClickable(true);
         row.setBackground(getDrawable(R.drawable.row_focus_bg));
@@ -213,24 +259,22 @@ public class LogViewerActivity extends Activity {
         sw.setClickable(false);
         LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        swLp.rightMargin = dp(16);
+        swLp.rightMargin = dp(12);
         row.addView(sw, swLp);
 
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
         TextView title = new TextView(this);
         title.setText(R.string.switch_keys);
         title.setTextSize(17);
         title.setTextColor(Colors.NEUTRAL);
-        texts.addView(title);
-        TextView tip = new TextView(this);
-        tip.setText(R.string.switch_keys_tip);
-        tip.setTextSize(14);
-        tip.setTextColor(DIM);
-        tip.setPadding(0, dp(4), 0, 0);
-        texts.addView(tip);
-        row.addView(texts, new LinearLayout.LayoutParams(
+        row.addView(title, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        row.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            @Override
+            public void onFocusChange(View v, boolean hasFocus) {
+                showTip(hasFocus ? getText(R.string.switch_keys_tip) : null);
+            }
+        });
 
         row.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -243,11 +287,13 @@ public class LogViewerActivity extends Activity {
             }
         });
 
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(14);
-        row.setLayoutParams(lp);
+        keysRow = row;
         return row;
+    }
+
+    /** Shows {@code tip} in the bottom bar, or the close hint for null. */
+    private void showTip(CharSequence tip) {
+        if (hintView != null) hintView.setText(tip != null ? tip : CLOSE_HINT);
     }
 
     /**
@@ -303,7 +349,12 @@ public class LogViewerActivity extends Activity {
         return sec;
     }
 
-    /** Bottom bar: hint on the left, focusable OK button on the right. */
+    private static final String CLOSE_HINT = "Press ◀ Back or OK to close";
+
+    /**
+     * Bottom bar: hint on the left, focusable OK button on the right. The hint uses the
+     * size of the tip box on the main screen, so a switch tip reads from the couch.
+     */
     private LinearLayout buildBottomBar() {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
@@ -312,11 +363,14 @@ public class LogViewerActivity extends Activity {
         bar.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView hint = new TextView(this);
-        hint.setText("Press ◀ Back or OK to close");
-        hint.setTextSize(14);
+        hint.setText(CLOSE_HINT);
+        hint.setTextSize(16);
         hint.setTextColor(Colors.NEUTRAL);
-        bar.addView(hint, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        hintLp.rightMargin = dp(16);
+        bar.addView(hint, hintLp);
+        hintView = hint;
 
         TextView ok = new TextView(this);
         ok.setText(R.string.info_dialog_ok);

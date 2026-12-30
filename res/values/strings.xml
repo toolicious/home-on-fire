@@ -113,6 +113,7 @@
     <string name="log_button_desc">Show diagnostic log</string>
     <string name="log_button_tip">Open a full-screen diagnostic view (Fire OS, accessibility status, target, recent log) you can photograph and share, no adb needed. The option for volume or sound problems is there too.</string>
     <string name="log_viewer_title">Diagnostic log</string>
+    <string name="log_troubleshooting">Troubleshooting</string>
 
     <!-- Info-dialog "open device settings" link. -->
     <string name="info_dialog_device_info_link">Fire OS device info</string>
