@@ -74,10 +74,10 @@ On Fire OS 6, run this instead of the last line:
 adb shell appops set io.github.toolicious.homeonfire SYSTEM_ALERT_WINDOW allow
 ```
 
-**Set up on the TV:** open **Home on Fire**, flip the
-**Accessibility service** switch on (**Background service** on
-Fire OS 6), then click the **Choose target app…** chip and pick your
-launcher.
+**Set up on the TV:** open **Home on Fire**, click **Choose target
+app…** at the top and pick your launcher. Then turn on the first switch
+right below it (**Accessibility service**, or **Background service** on
+Fire OS 6).
 
 **Remote control buttons at a glance:**
 
@@ -148,8 +148,7 @@ or a plain black screen.
 Tested on Fire OS 6.7.1.1. It never starts the accessibility service of
 a sideloaded app, so a small background service does the work there.
 <kbd>⌂ Home</kbd> opens your launcher, a double press opens Amazon home,
-and your launcher starts after a boot. Fire OS 6 only tells apps about
-the boot a little over a minute after power-on.
+and your launcher starts after a boot.
 
 Custom buttons, the <kbd>☰ Menu</kbd> long-press and the long-press
 escape need the accessibility service, so they don't work on Fire OS 6
@@ -158,8 +157,7 @@ see [Installation](#installation).
 
 **<ins>Fire OS 5</ins>: Untested**<br>
 The app uses the same background service there. Your launcher will
-probably take up to 5 seconds after a <kbd>⌂ Home</kbd> press, and it
-doesn't start after a boot.
+probably take up to 5 seconds after a <kbd>⌂ Home</kbd> press.
 
 **<ins>Vega OS</ins>: Not supported**<br>
 Since October 2025 Amazon has started
@@ -222,57 +220,13 @@ boot**. The rest needs the accessibility service.
 
 **Home on Fire** is sideload-only. There is currently no store release.
 
-There are two installation paths, depending on whether your Fire
-OS build still has a working **Settings → Accessibility** page:
+<a name="path-a-install-without-adb"></a><a name="path-b-install-via-adb"></a>
 
-- **Path A (no ADB needed).** If Accessibility settings open and
-  let you toggle services, you can install the APK from a USB
-  stick or via the **Downloader** app and enable the service
-  through the system UI.
-- **Path B (ADB workaround).** On most stripped Fire OS 8 builds
-  the Accessibility page is blank or unresponsive. You then need
-  ADB once to grant the `WRITE_SECURE_SETTINGS` permission so
-  the in-app toggle can do the enabling itself. After that one
-  grant you never need ADB again.
-- **Fire OS 6** always needs Path B. Step 5 has a different command
-  for it.
+You need ADB once, from a computer or an Android phone. The app needs a
+permission that only ADB can grant. After that one command you never need
+ADB again.
 
-The quickest way to find out which one applies to you: open
-**Settings → Accessibility** on the Fire TV. If you see a clean
-list with toggles, take Path A. If the page is blank or you can't
-focus anything, take Path B.
-
-### Path A: install without ADB
-
-> [!IMPORTANT]
-> This only works if your Fire OS build still has a working
-> **Settings → Accessibility** page with a toggle for the service. If that page
-> is blank or you cannot focus anything, use [Path B](#path-b-install-via-adb).
-
-1. **Download the APK** on your computer or phone:
-   `home-on-fire.apk` from the GitHub release page.
-2. **Move the APK to the Fire TV.** Two common ways:
-    - **USB stick** (works on Fire TV Cube, some Smart TVs with
-      built-in Fire TV, and Sticks with a USB-OTG adapter). Copy
-      the APK onto the stick, plug it into the Fire TV, open the
-      Fire-OS file browser, navigate to the APK, and select it.
-    - **Downloader app** from the Amazon Appstore. Install it on
-      the Fire TV, type or paste the GitHub release URL of the
-      APK, let it download, then select the downloaded file to
-      install. This is the usual route for Fire TV Sticks
-      without a USB port.
-3. The first time you sideload an APK, Fire OS asks for
-   permission to install from unknown sources. Allow it.
-4. **Enable the accessibility service.** Open
-   **Settings → Accessibility** on the Fire TV, find
-   **Home on Fire** in the services list and turn it on.
-5. **Pick a target app.** Launch **Home on Fire** from the apps
-   grid, click the **Choose target app…** chip and select your
-   launcher.
-
-### Path B: install via ADB
-
-#### 1. Enable ADB on the Fire TV
+### 1. Enable ADB on the Fire TV
 
 On the Fire TV remote:
 
@@ -284,7 +238,7 @@ On the Fire TV remote:
 3. Note the IP shown under **Settings → My Fire TV → About →
    Network**. Looks like `192.168.x.x`.
 
-#### 2. Get ADB
+### 2. Get ADB
 
 Two options:
 
@@ -305,7 +259,7 @@ The commands below use plain `adb`. On a computer in the
 platform-tools folder, prefix it with `./` (POSIX) or `.\`
 (PowerShell). On Termux it's already on PATH.
 
-#### 3. First connect
+### 3. Connect
 
 ```
 adb connect <fire-tv-ip>:5555
@@ -315,7 +269,7 @@ The first time, the Fire TV will pop up a "Allow USB debugging?"
 prompt. Confirm it on the TV. After that, `adb devices` should
 list `192.168.x.x:5555` as `device`.
 
-#### 4. Install the APK
+### 4. Install the app
 
 Download `home-on-fire.apk` from the GitHub release page (or
 fetch it directly):
@@ -337,48 +291,53 @@ For updates, add `-r`:
 adb install -r home-on-fire.apk
 ```
 
-#### 5. Grant the secure-settings permission
+You can also download the APK on the Fire TV itself, for example with the
+**Downloader** app from the Amazon Appstore. Fire OS asks once if it may
+install apps from unknown sources. You still need ADB for step 5.
 
-The accessibility service is normally enabled via
-**Settings → Accessibility → Home on Fire**. On Fire OS that page
-is often broken (the reason you're on Path B). Granting
-`WRITE_SECURE_SETTINGS` via ADB lets the in-app toggle enable the
-service instead:
+### 5. Grant the permission
+
+The command depends on your Fire OS version. You'll find it under
+**Settings → My Fire TV → About**.
+
+Fire OS 7 and 8:
 
 ```
 adb shell pm grant io.github.toolicious.homeonfire android.permission.WRITE_SECURE_SETTINGS
 ```
 
-One-shot grant, persists across reboots.
-
-**On Fire OS 6** you don't need `pm grant`. Run this instead, then turn
-on **Background service** in the app:
+Fire OS 6:
 
 ```
 adb shell appops set io.github.toolicious.homeonfire SYSTEM_ALERT_WINDOW allow
 ```
 
+You only run it once. The permission survives reboots and updates.
+
 > [!TIP]
-> Typing into a shell prompt on the Fire TV itself? Phone apps that connect to the Fire TV (not Termux) and the shell window of PC tools like ADBLink put you inside the device's own shell. There is no `adb` command there. Run just the inner part, without the `adb shell` prefix: `pm grant io.github.toolicious.homeonfire android.permission.WRITE_SECURE_SETTINGS`
+> Typing into a shell prompt on the Fire TV itself? Phone apps that connect to the Fire TV (not Termux) and the shell window of PC tools like ADBLink put you inside the device's own shell. There is no `adb` command there. Run just the inner part, without the `adb shell` prefix. On Fire OS 7 and 8 that's `pm grant io.github.toolicious.homeonfire android.permission.WRITE_SECURE_SETTINGS`
 
-#### 6. Launch the app
+### 6. Set up the app
 
-Either open **Home on Fire** from the apps grid on the TV, or
-from the same terminal:
+1. Open **Home on Fire** from the apps grid on the TV, or from the same
+   terminal:
 
-```
-adb shell am start -n io.github.toolicious.homeonfire/.MainActivity
-```
+   ```
+   adb shell am start -n io.github.toolicious.homeonfire/.MainActivity
+   ```
+2. Click **Choose target app…** at the top of the app and pick your
+   launcher. Any installed launcher / TV app that declares
+   `CATEGORY_LEANBACK_LAUNCHER` or `CATEGORY_LAUNCHER` shows up.
+3. Turn on the first switch right below it. It's called **Accessibility
+   service (required)**, or **Background service (required)** on Fire OS 6.
+   You only find it here in the app, not in the Fire TV settings.
 
-#### 7. Pick a target app
+If the switch turns itself off again, the permission from step 5 is missing.
+The app then shows you the command.
 
-Inside the app, click the **Choose target app…** chip. Any
-installed launcher / TV app that declares
-`CATEGORY_LEANBACK_LAUNCHER` or `CATEGORY_LAUNCHER` shows up.
+### All commands in one block
 
-#### Path B in one block
-
-Steps 3-6 condensed for re-runs or copy-paste:
+Steps 3 to 6 for re-runs or copy-paste:
 
 ```
 # Download the APK (skip if you already have it on disk)
@@ -391,19 +350,15 @@ adb connect <fire-tv-ip>:5555
 # Install (use -r for updates over an existing install)
 adb install home-on-fire.apk
 
-# Grant the secure-settings permission, once, so the in-app
-# accessibility toggle works without the broken Settings page.
+# Grant the permission, only once. Fire OS 7 and 8:
 adb shell pm grant io.github.toolicious.homeonfire android.permission.WRITE_SECURE_SETTINGS
 
-# Fire OS 6: run this instead of the grant above.
+# Fire OS 6, instead of the line above:
 adb shell appops set io.github.toolicious.homeonfire SYSTEM_ALERT_WINDOW allow
 
 # Open the app
 adb shell am start -n io.github.toolicious.homeonfire/.MainActivity
 ```
-
-In the app, flip the **Accessibility service** switch (**Background
-service** on Fire OS 6) and pick a target via **Choose target app…**.
 
 <p align="center">
   <a href="https://www.youtube.com/watch?v=nek5TjledNM"><img src="docs/techdoctoruk-walkthrough.jpg" alt="TechDoctorUK pressing Home with Home on Fire running" width="640"></a><br>
@@ -461,13 +416,8 @@ Manual pipeline if you'd rather not use the script:
   <kbd>⌂ Home</kbd> press, if the `WRITE_SECURE_SETTINGS` grant is missing
   or the alarm start doesn't work on your device (see
   [Compatibility](#compatibility)). A loading animation covers the wait.
-- **On Fire OS 6, the app only starts to work a little over a minute
-  after power-on.** Fire OS doesn't tell apps about the boot earlier. Until
-  then <kbd>⌂ Home</kbd> opens Amazon home.
-- **`Settings → Accessibility` may not work** on the specific Fire
-  OS build you're on; the `WRITE_SECURE_SETTINGS` grant is the
-  reliable way to enable the service. The app shows the exact
-  ADB command as a Toast when toggling fails.
+- **On Fire OS 6, Amazon home can show briefly after a boot**, until your
+  launcher has loaded. Fire OS always opens it first.
 - **A kids profile can lock you in** if your custom launcher (Projectivy,
   for example) is set to claim <kbd>⌂ Home</kbd> itself, because the
   long-press panel is the only way to switch profiles there. Turn
@@ -505,11 +455,10 @@ network. Specifically:
   feature:**
     - `BIND_ACCESSIBILITY_SERVICE` for the <kbd>⌂ Home</kbd> button redirect.
     - `RECEIVE_BOOT_COMPLETED` for the optional launch-at-boot.
-    - `WRITE_SECURE_SETTINGS`, granted manually via ADB, so the
-      in-app Accessibility toggle can work around the
-      broken-on-Fire-OS Settings page (see Installation). On Fire OS 7
-      it also covers the alarm setting described under
-      [Compatibility](#compatibility).
+    - `WRITE_SECURE_SETTINGS`, granted manually via ADB. The app needs it
+      to turn on its accessibility service (see
+      [Installation](#installation)). On Fire OS 7 it also covers the alarm
+      setting described under [Compatibility](#compatibility).
     - `SYSTEM_ALERT_WINDOW`, only on Fire OS 6 and older, for the
       invisible window that hears <kbd>⌂ Home</kbd> presses.
 
