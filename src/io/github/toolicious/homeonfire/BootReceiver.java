@@ -28,8 +28,12 @@ public class BootReceiver extends BroadcastReceiver {
         recoverHomeUntil = 0;
     }
 
+    static boolean isHomeRecoveryPending() {
+        return recoverHomeUntil > SystemClock.elapsedRealtime();
+    }
+
     static boolean consumeHomeRecovery() {
-        boolean pending = recoverHomeUntil > SystemClock.elapsedRealtime();
+        boolean pending = isHomeRecoveryPending();
         cancelHomeRecovery();
         return pending;
     }

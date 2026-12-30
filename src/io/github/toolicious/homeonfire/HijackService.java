@@ -808,15 +808,6 @@ public class HijackService extends AccessibilityService {
             }
         }
         if (isAmazonHome) {
-            if (BootReceiver.consumeHomeRecovery()
-                    && prefs.getLaunchOnBoot()
-                    && System.currentTimeMillis() >= bypassUntil) {
-                String target = prefs.getTargetPackage();
-                if (target != null && !target.isEmpty()
-                        && launchTarget(target, "Amazon Home covered the boot launch")) {
-                    return;
-                }
-            }
             handleAmazonHomeArrival();
         }
     }
@@ -990,9 +981,12 @@ public class HijackService extends AccessibilityService {
      *    still in flight)
      *  - the launcher showing its Apps screen with a slot bound to the Apps button, and
      *    no venezia window to have driven it: the slot runs from here
-     *  - the Home replacement being off, or no target, ends it here
+     *  - the Home replacement being off, or no target, ends it here, unless the boot
+     *    launch is still waiting for Amazon home to cover it
      *  - an Apps press rather than a Home press, by section marker or by the grid window
      *    that came just before: left alone on Amazon's Apps screen
+     *  - with the Home replacement off, the boot launch is restored once and nothing
+     *    else happens
      *  - a launch of the target still held by the app-switch lock (mask armed): skipped
      *  - arrivals from within Amazon's own home shell (launcher, settings,
      *    quicksettings, none of which expose a Leanback launcher entry) after a recent
@@ -1115,7 +1109,12 @@ public class HijackService extends AccessibilityService {
             return;
         }
 
-        if (!prefs.isHijackEnabled()) return;
+        // With the Home replacement off, only the boot launch can still bring the target
+        // back (BootReceiver). It waits for the mapped-button checks above and the Apps
+        // check below, because neither button leaves a key press behind that would have
+        // canceled it.
+        boolean hijackOn = prefs.isHijackEnabled();
+        if (!hijackOn && !BootReceiver.isHomeRecoveryPending()) return;
 
         String target = prefs.getTargetPackage();
         if (target == null || target.isEmpty() || target.equals(getPackageName())) return;
@@ -1123,10 +1122,22 @@ public class HijackService extends AccessibilityService {
         // The Apps button with nothing bound to it. The user asked for Amazon's Apps
         // screen, not for Home, so leave them there.
         if (appsHandover) {
+            BootReceiver.cancelHomeRecovery();
             if (prefs.isVerboseLogging()) {
                 Log.i(TAG, "Apps screen, not a Home press ("
                         + (appsSection ? "section markers, " : "")
                         + "grid " + (now - lastAppsGridAt) + "ms ago)");
+            }
+            return;
+        }
+
+        // Fire OS can put Amazon home over the boot launch about 10 s later (Fire OS
+        // 7.7.1.8, PR #17). With the Home replacement on, the redirect below covers that
+        // like any Home press, so the pending recovery is only used up here.
+        boolean bootRecovery = BootReceiver.consumeHomeRecovery();
+        if (!hijackOn) {
+            if (bootRecovery && prefs.getLaunchOnBoot() && now >= bypassUntil) {
+                launchTarget(target, "Amazon Home covered the boot launch");
             }
             return;
         }
@@ -1285,6 +1296,7 @@ public class HijackService extends AccessibilityService {
         // action and must redirect even right after an escape-to-Amazon-home (which sets
         // the bypass to hold back the AUTO hijack, not explicit presses). The debounce
         // only dedups the several window events a single press emits.
+        BootReceiver.cancelHomeRecovery();
         long now = System.currentTimeMillis();
         if (now - lastHijackAt < HIJACK_DEBOUNCE_MS) {
             if (prefs.isVerboseLogging()) {
@@ -1351,6 +1363,7 @@ public class HijackService extends AccessibilityService {
 
     /** As {@link #handleWindowLaunch} but the slot's action is "go to Amazon home". */
     private void handleWindowAmazon() {
+        BootReceiver.cancelHomeRecovery();
         long now = System.currentTimeMillis();
         if (now - lastHijackAt < HIJACK_DEBOUNCE_MS) return;
         redirectToAmazonHome("Mapped app button to Amazon home");
