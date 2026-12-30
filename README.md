@@ -21,14 +21,17 @@ on current Fire OS 8.x (as of May 2026), and on Fire OS 7
 (see [Compatibility](#compatibility)), because it redirects the
 <kbd>⌂ Home</kbd> button rather than trying to override the home activity itself.
 
+> [!NOTE]
+> This page describes the [beta](https://github.com/toolicious/home-on-fire/releases/tag/v1.5.2-dev02) of 2.0.0. In 1.5.2, <kbd>⌂ Home</kbd> reacts slower and some of the options below are missing.
+
 > [!IMPORTANT]
-> **Fire OS 7 shows a brief loading animation when you press Home. Fire OS 8 does not.**
+> **Fire OS 7: Home no longer has to wait 5 seconds, but we could only test that in an emulator.**
 >
-> On Fire OS 7, the system holds back any app opened by the Home button for up to 5 seconds (an "app-switch lock"). This delay cannot be removed without root, so Home on Fire covers it with a loading animation (or a plain black screen, your choice) that fades into your launcher. In practice it is usually much shorter (often about a second) and clears the moment your launcher is ready. **Fire OS 8 has no such delay and shows no animation at all.**
+> After a Home press, Fire OS 7 holds back every app for up to 5 seconds (an "app-switch lock"). Home on Fire now has Android's alarm service start your launcher, and the lock doesn't apply to it. If that doesn't work on your device, your launcher still comes up after those 5 seconds, and a loading animation (or a plain black screen, your choice) covers the wait. Fire OS 8 has no such lock.
 >
-> **To get an instant launch with no animation, you have two options:**
-> - **Map a spare remote button** (in the app, under **Map custom buttons**). Bind a color, number or media key to your launcher. That shortcut never goes through Home, so it skips the delay and shows no animation. You can map a second button to jump to Amazon home.
-> - **Use a Fire OS 8 device.** The Home button is already instant there.
+> We don't have a Fire OS 7 device. Please tell us in [issue #18](https://github.com/toolicious/home-on-fire/issues/18) if it works on yours. The **Home delay** line on the diagnostic log screen shows `skipped by alarm start` if it does.
+>
+> If Home stays slow, you can map a spare remote button to your launcher (in the app, under **Map custom buttons**). A color, number or media key never goes through Home, so nothing holds it back.
 
 
 <!-- App configuration screen -->
@@ -107,16 +110,29 @@ If the Accessibility service switch doesn't stay on, run this once:
 `adb shell appops set io.github.toolicious.homeonfire ACCESS_RESTRICTED_SETTINGS allow`
 
 **<ins>Fire OS 7</ins>: Supported**<br>
-Confirmed by users on Fire OS 7.7.1.3 to 7.7.1.8. Android 9 holds a
-Home-triggered launch for up to 5 seconds (the app-switch lock), so your
-target appears a few seconds late; Home on Fire covers the wait with a
-loading animation (or a plain black screen) that fades into your
-launcher. Key-code shortcuts (see [Features](#features)) skip the delay
-and open instantly. Fire OS 8 has no such delay.
+Confirmed by users on Fire OS 7.7.1.3 to 7.7.1.8. Android 9 holds back
+every app for up to 5 seconds after a <kbd>⌂ Home</kbd> press (the
+app-switch lock). Android's alarm service starts your launcher instead,
+and the lock doesn't apply to it.
+
+An alarm normally has to be at least 5 seconds away. So while **Replace
+⌂ Home button** is on, the app sets `min_futurity` to 0 in the system
+setting `alarm_manager_constants`. It needs the `WRITE_SECURE_SETTINGS`
+grant for that (see [Installation](#installation)). Other values in that
+setting stay as they are, and the old value comes back when you turn
+**Replace ⌂ Home button** or the accessibility service off. If you
+uninstall the app without doing that first, this removes the setting:
+`adb shell settings delete global alarm_manager_constants`
+
+We could only test this in an emulator with Android 9. Please report in
+[issue #18](https://github.com/toolicious/home-on-fire/issues/18) how it
+works on your device. Without the grant, or if the alarm doesn't fire,
+your launcher comes up after the 5 seconds, behind a loading animation
+or a plain black screen.
 
 <p align="center">
   <img src="docs/loading-animation.png" alt="Home on Fire loading animation" width="640"><br>
-  <em>The loading animation shown while your launcher starts on Fire OS 7.</em>
+  <em>The loading animation shown while Fire OS 7 holds your launcher back.</em>
 </p>
 
 **<ins>Fire OS 6 and older:</ins> Not supported**<br>
@@ -167,6 +183,7 @@ might flash for ~250 ms, and it stays the OS-level home activity.
 | **Launch on boot** | Optionally launches the target app right after device boot and on wake from standby, so the device shows your launcher instead of Amazon home in both cases. An app you've already opened by then stays open. |
 | **<kbd>☰ Menu</kbd> long-press shortcut** | Hold the <kbd>☰ Menu</kbd> button for half a second from inside the target or any Amazon screen. Opens our config screen. |
 | **Fix volume or sound problems** | Opt-in, off by default, on the diagnostic log screen (the button next to **Verbose logging** opens it). Try it if the volume only changes by one step when you hold the button, or if an app loses its sound while Home on Fire is on. Home on Fire then reads the remote only in your launcher and on Amazon's own screens. In other apps, mapped key-code buttons stop working, and the <kbd>☰ Menu</kbd> long-press no longer opens the config screen from Amazon apps like Prime Video. On TVs, the Input button may open your launcher instead of the input list. <kbd>⌂ Home</kbd> and mapped app buttons keep working. |
+| **Use the old Home method** | Opt-in, off by default, on the diagnostic log screen as well. Try it if <kbd>⌂ Home</kbd> opens your launcher at the wrong moment or stops working. Home on Fire then waits for the Amazon home screen before it opens your launcher, like it did in 1.5.2. <kbd>⌂ Home</kbd> reacts slower that way, and on Fire OS 7 it can take up to 5 seconds again. |
 | **Map custom buttons** | Opt-in, off by default. Bind spare buttons: one to your launcher, one to Amazon home, and up to six **Custom** ones to any app. Key-code buttons (color, number, channel, media) are instant and reliable. App-opening buttons (<kbd>⊞ Apps</kbd>, Live TV, Netflix) are detected by what they open, so they flash briefly and a fast press or slow device can miss. <kbd>⊞ Apps</kbd> is also recognized by the menu entries on the Amazon screen, so it holds up even when its own window never appears. A button that only opens Amazon home (some Fire OS 8 Live TV buttons) can't be mapped, and the app says so. |
 
 ---
@@ -395,11 +412,13 @@ Manual pipeline if you'd rather not use the script:
 
 ## Known limitations
 
-- **On Fire OS 8, Amazon home can flash briefly** at a <kbd>⌂ Home</kbd>
+- **Amazon home can flash briefly** at a <kbd>⌂ Home</kbd>
   press. Fire OS always opens it first. We can't avoid that because Amazon
-  has closed the other ways. On Fire OS 7 the launch is instead delayed
-  ~5 s and hidden by the loading animation (see
-  [Compatibility](#compatibility)).
+  has closed the other ways.
+- **On Fire OS 7, your launcher can still take up to 5 seconds** after a
+  <kbd>⌂ Home</kbd> press, if the `WRITE_SECURE_SETTINGS` grant is missing
+  or the alarm start doesn't work on your device (see
+  [Compatibility](#compatibility)). A loading animation covers the wait.
 - **`Settings → Accessibility` may not work** on the specific Fire
   OS build you're on; the `WRITE_SECURE_SETTINGS` grant is the
   reliable way to enable the service. The app shows the exact
@@ -443,7 +462,9 @@ network. Specifically:
     - `RECEIVE_BOOT_COMPLETED` for the optional launch-at-boot.
     - `WRITE_SECURE_SETTINGS`, granted manually via ADB, so the
       in-app Accessibility toggle can work around the
-      broken-on-Fire-OS Settings page (see Installation).
+      broken-on-Fire-OS Settings page (see Installation). On Fire OS 7
+      it also covers the alarm setting described under
+      [Compatibility](#compatibility).
 
 The source is open, so you can verify.
 
