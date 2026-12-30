@@ -32,6 +32,13 @@
             package visibility filtering hides it from us on API 30+.
         -->
         <package android:name="com.amazon.tv.quicksettings.ui" />
+        <!--
+            Apps behind the branded remote buttons. The log screen reports whether
+            debloating disabled or removed them.
+        -->
+        <package android:name="com.amazon.tv.livetv" />
+        <package android:name="com.amazon.firebat" />
+        <package android:name="com.amazon.venezia" />
     </queries>
 
     <application

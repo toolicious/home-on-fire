@@ -140,8 +140,46 @@ public class LogViewerActivity extends Activity {
                 wss ? OK_GREEN : DIM);
         addRow(card, "Replace Home", prefs.isHijackEnabled() ? "on" : "off", DIM);
         addRow(card, "Launch on boot", prefs.getLaunchOnBoot() ? "on" : "off", DIM);
+        addButtonAppsRow(card);
 
         return card;
+    }
+
+    /** Apps behind the branded remote buttons, as package and display name. */
+    private static final String[][] BUTTON_APPS = {
+            {"com.amazon.tv.livetv", "Live TV"},
+            {"com.amazon.firebat", "Prime Video"},
+            {"com.amazon.venezia", "Appstore"},
+    };
+
+    /**
+     * Debloat guides disable some of these apps. Their button then only brings
+     * back the launcher, and a tester without a PC at the device can't check the
+     * package state, so the screen lists it.
+     */
+    private void addButtonAppsRow(LinearLayout card) {
+        StringBuilder disabled = new StringBuilder();
+        StringBuilder missing = new StringBuilder();
+        for (String[] app : BUTTON_APPS) {
+            android.content.pm.ApplicationInfo ai;
+            try {
+                ai = getPackageManager().getApplicationInfo(app[0], 0);
+            } catch (Exception e) {
+                ai = null;
+            }
+            StringBuilder list = ai == null ? missing : (!ai.enabled ? disabled : null);
+            if (list == null) continue;
+            if (list.length() > 0) list.append(", ");
+            list.append(app[1]);
+        }
+        StringBuilder value = new StringBuilder();
+        if (disabled.length() > 0) value.append("disabled: ").append(disabled);
+        if (missing.length() > 0) {
+            if (value.length() > 0) value.append("; ");
+            value.append("not installed: ").append(missing);
+        }
+        addRow(card, "Button apps", value.length() > 0 ? value.toString() : "all enabled",
+                disabled.length() > 0 ? BAD_RED : DIM);
     }
 
     /**
