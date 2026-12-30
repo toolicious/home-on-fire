@@ -52,7 +52,7 @@ public class MainActivity extends Activity {
     /** Round launch button on the right of the target row. */
     private TextView launchBtn;
     private Switch accessSwitch, hijackSwitch, bootSwitch, verboseSwitch, menuLpSwitch,
-            launchKeyEnabledSwitch, skipKeysSwitch;
+            launchKeyEnabledSwitch;
 
     /** The map-custom-buttons switch-row (left half); pinned into the vertical focus chain. */
     private LinearLayout launchKeyRow;
@@ -496,46 +496,8 @@ public class MainActivity extends Activity {
                 prefToggle(new PrefSetter() {
                     @Override public void set(boolean v) { prefs.setMenuLongPressLaunch(v); }
                 }));
-        skipKeysSwitch = makeSwitchRow(content,
-                getString(R.string.switch_keys),
-                getString(R.string.switch_keys_tip),
-                prefs.isSkipKeysInApps(),
-                prefToggle(new PrefSetter() {
-                    @Override public void set(boolean v) {
-                        prefs.setSkipKeysInApps(v);
-                        HijackService.onKeyFilterOptionChanged();
-                        if (v) showKeyCodeButtonsToast();
-                    }
-                }));
+        // "Fix volume or sound problems" (issue #14) lives on the log screen.
         addVerboseRow(content);
-    }
-
-    /**
-     * Turning "Don't read buttons in other apps" on: names the mapped buttons that send a
-     * key code, since those stop working inside other apps (issue #14). Plain words, as a
-     * toast may drop the icons and colored dots the value boxes use.
-     */
-    private void showKeyCodeButtonsToast() {
-        if (!prefs.isLaunchKeyEnabled()) return;
-        java.util.List<String> names = new java.util.ArrayList<String>();
-        addKeyCodeName(names, prefs.getLaunchKeycode());
-        addKeyCodeName(names, prefs.getAmazonKeycode());
-        for (CustomMap m : prefs.getCustomMaps()) {
-            if (!m.app.isEmpty()) addKeyCodeName(names, m.keyCode);
-        }
-        if (names.isEmpty()) return;
-        String joined = android.text.TextUtils.join(", ", names);
-        Toast.makeText(this, getString(names.size() == 1
-                ? R.string.toast_keys_one : R.string.toast_keys_many, joined),
-                Toast.LENGTH_LONG).show();
-    }
-
-    private void addKeyCodeName(java.util.List<String> names, int keyCode) {
-        if (keyCode == Prefs.DEFAULT_LAUNCH_KEYCODE) return;
-        // Strip the dot and the icon placeholder in front of the word.
-        String name = keycodeLabel(keyCode).toString()
-                .replace("\uFFFC", "").replace("\u25CF", "").trim();
-        if (!names.contains(name)) names.add(name);
     }
 
     /**
@@ -1906,7 +1868,7 @@ public class MainActivity extends Activity {
         int kc = keyPref.get();
         return kc == Prefs.DEFAULT_LAUNCH_KEYCODE
                 ? getString(R.string.launch_key_none)
-                : keycodeLabel(kc);
+                : KeyBadges.keycodeLabel(this, kc);
     }
 
     /** Best-effort human name for a package, falling back to the package id. */
@@ -1917,41 +1879,6 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             return pkg;
         }
-    }
-
-    /**
-     * Friendly name for a bound launch keycode. Covers the buttons a Fire remote
-     * actually delivers to us (color, number, channel, media, captions/teletext);
-     * anything else falls back to the framework name with KEYCODE_ stripped.
-     */
-    private CharSequence keycodeLabel(int kc) {
-        switch (kc) {
-            // Color buttons render as a matching colored circle + word.
-            case android.view.KeyEvent.KEYCODE_PROG_RED: return KeyBadges.colorLabel(0, getString(R.string.key_red));
-            case android.view.KeyEvent.KEYCODE_PROG_GREEN: return KeyBadges.colorLabel(1, getString(R.string.key_green));
-            case android.view.KeyEvent.KEYCODE_PROG_YELLOW: return KeyBadges.colorLabel(2, getString(R.string.key_yellow));
-            case android.view.KeyEvent.KEYCODE_PROG_BLUE: return KeyBadges.colorLabel(3, getString(R.string.key_blue));
-            case android.view.KeyEvent.KEYCODE_CHANNEL_UP: return getString(R.string.key_channel_up);
-            case android.view.KeyEvent.KEYCODE_CHANNEL_DOWN: return getString(R.string.key_channel_down);
-            case android.view.KeyEvent.KEYCODE_CAPTIONS: return getString(R.string.key_subtitles);
-            case android.view.KeyEvent.KEYCODE_TV_TELETEXT: return getString(R.string.key_teletext);
-            // Media keys render as a vector icon + word (the Fire font shows the
-            // media Unicode glyphs as color emoji).
-            case android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
-            case android.view.KeyEvent.KEYCODE_MEDIA_PLAY:
-                return KeyBadges.iconLabel(this, R.drawable.ic_media_play, getString(R.string.key_play));
-            case android.view.KeyEvent.KEYCODE_MEDIA_REWIND:
-                return KeyBadges.iconLabel(this, R.drawable.ic_media_rewind, getString(R.string.key_rewind));
-            case android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
-                return KeyBadges.iconLabel(this, R.drawable.ic_media_forward, getString(R.string.key_forward));
-            default: break;
-        }
-        if (kc >= android.view.KeyEvent.KEYCODE_0 && kc <= android.view.KeyEvent.KEYCODE_9) {
-            return getString(R.string.key_number, kc - android.view.KeyEvent.KEYCODE_0);
-        }
-        String name = android.view.KeyEvent.keyCodeToString(kc);
-        if (name != null && name.startsWith("KEYCODE_")) name = name.substring("KEYCODE_".length());
-        return name;
     }
 
     /**
@@ -1966,8 +1893,8 @@ public class MainActivity extends Activity {
     /**
      * Verbose-logging row. Unlike the plain switch rows this one carries a
      * second focusable control on the right: a round button that opens
-     * {@link LogViewerActivity}. The button is only visible while verbose
-     * logging is on (see {@link #updateLogButtonVisibility}). Modelled on
+     * {@link LogViewerActivity}. The button is visible while the accessibility
+     * service is on (see {@link #updateLogButtonVisibility}). Modelled on
      * the target row (focusable area on the left, round action button on
      * the right) so d-pad focus stays predictable.
      */
@@ -1998,7 +1925,6 @@ public class MainActivity extends Activity {
                 if (isChecked) {
                     AppInfo.logIdentity(MainActivity.this, "HomeOnFire", "Verbose logging on");
                 }
-                updateLogButtonVisibility();
             }
         });
         LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(
@@ -2069,15 +1995,15 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Shows the log button only while verbose logging is on AND the
-     * accessibility service is enabled. Gating on the service too means the
-     * diagnostic log is only reachable when the redirect can actually run,
-     * so its empty-log explanation never has to cover a plain "service
+     * Shows the log button while the accessibility service is enabled, with or without
+     * verbose logging: the log screen also holds the volume and sound option (issue #14).
+     * Gating on the service means the diagnostic log is only reachable when the redirect
+     * can actually run, so its empty-log explanation never has to cover a plain "service
      * switched off" case.
      */
     private void updateLogButtonVisibility() {
         if (logBtn != null) {
-            boolean show = prefs.isVerboseLogging() && accessSwitch.isChecked();
+            boolean show = accessSwitch.isChecked();
             logBtn.setVisibility(show ? View.VISIBLE : View.GONE);
         }
     }
@@ -2217,7 +2143,6 @@ public class MainActivity extends Activity {
         View accessRow = rowOf(accessSwitch);
         View bootRow = rowOf(bootSwitch);
         View menuRow = rowOf(menuLpSwitch);
-        View keysRow = rowOf(skipKeysSwitch);
         ensureId(escapeLongPair);
         ensureId(escapeDoublePair);
         // The settings rows form one column on the left, with every right-hand control
@@ -2227,7 +2152,7 @@ public class MainActivity extends Activity {
         // which lets a value box or an escape switch one line further down beat the row
         // directly underneath. The right-hand controls stay reachable via RIGHT.
         View[] column = {initialFocus, accessRow, hijackRow, launchKeyRow, bootRow, menuRow,
-                keysRow, verboseRow};
+                verboseRow};
         for (View v : column) {
             ensureId(v);
         }
@@ -2260,8 +2185,8 @@ public class MainActivity extends Activity {
             if (accessRow != null) coverBox.setNextFocusUpId(accessRow.getId());
             if (launchKeyRow != null) coverBox.setNextFocusDownId(launchKeyRow.getId());
         }
-        if (logBtn != null && keysRow != null) {
-            logBtn.setNextFocusUpId(keysRow.getId());
+        if (logBtn != null && menuRow != null) {
+            logBtn.setNextFocusUpId(menuRow.getId());
         }
     }
 
@@ -2661,7 +2586,6 @@ public class MainActivity extends Activity {
             bootSwitch.setChecked(prefs.getLaunchOnBoot());
             verboseSwitch.setChecked(prefs.isVerboseLogging());
             menuLpSwitch.setChecked(prefs.isMenuLongPressLaunch());
-            skipKeysSwitch.setChecked(prefs.isSkipKeysInApps());
             launchKeyEnabledSwitch.setChecked(prefs.isLaunchKeyEnabled());
         } finally {
             suppressSwitchEvents = false;
@@ -2698,7 +2622,6 @@ public class MainActivity extends Activity {
         setRowEnabled(bootSwitch, accessOn);
         setRowEnabled(verboseSwitch, accessOn);
         setRowEnabled(menuLpSwitch, accessOn);
-        setRowEnabled(skipKeysSwitch, accessOn);
         setRowEnabled(launchKeyEnabledSwitch, accessOn);
         // The value box is gated on both the service AND the shortcut toggle.
         updateLaunchKeyBoxState();

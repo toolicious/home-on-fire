@@ -6,7 +6,7 @@ import io.github.toolicious.homeonfire.KeyFilterGate.Need;
 import io.github.toolicious.homeonfire.KeyFilterGate.Step;
 
 /**
- * Plays window and key sequences for the "Don't read buttons in other apps" option
+ * Plays window and key sequences for the "Fix volume or sound problems" option
  * (issue #14) through {@link KeyFilterGate} with a made-up clock. build.ps1 runs it after
  * javac and stops on a failure.
  */

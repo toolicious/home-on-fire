@@ -10,7 +10,7 @@ import android.util.Log;
 import android.view.KeyEvent;
 
 /**
- * Applies the "Don't read buttons in other apps" option (issue #14) to the running
+ * Applies the "Fix volume or sound problems" option (issue #14) to the running
  * service. {@link KeyFilterGate} decides, this class switches
  * {@code FLAG_REQUEST_FILTER_KEY_EVENTS} with {@code setServiceInfo()} and logs it.
  *

@@ -13,14 +13,16 @@ import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityManager;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.util.List;
 
 /**
  * Full-screen diagnostic screen, reachable from the round button in the
- * "Verbose logging" row of {@link MainActivity} (which only appears while
- * verbose logging is on). OK or Back closes it.
+ * "Verbose logging" row of {@link MainActivity} (shown while the accessibility
+ * service is on). OK or Back closes it.
  *
  * It shows the current runtime state first (Fire OS / Android version,
  * whether our accessibility service is actually <em>bound</em>, the chosen
@@ -31,8 +33,9 @@ import java.util.List;
  * questions. Nothing leaves the device; reading our own log via logcat
  * needs no extra permission and only ever returns this app's own lines.
  *
- * The screen is deliberately read-only and built fully programmatically,
- * matching the rest of the app (no XML layouts, no AppCompat).
+ * Apart from the "Fix volume or sound problems" switch between the status and
+ * the log (issue #14), the screen is read-only. It is built fully
+ * programmatically, matching the rest of the app (no XML layouts, no AppCompat).
  */
 @SuppressWarnings("deprecation")
 public class LogViewerActivity extends Activity {
@@ -66,6 +69,7 @@ public class LogViewerActivity extends Activity {
         content.setPadding(dp(28), dp(18), dp(28), dp(24));
 
         content.addView(buildStatusCard());
+        content.addView(buildKeysOption());
         content.addView(buildLogSection());
 
         scroll.addView(content);
@@ -180,6 +184,78 @@ public class LogViewerActivity extends Activity {
         }
         addRow(card, "Button apps", value.length() > 0 ? value.toString() : "all enabled",
                 disabled.length() > 0 ? BAD_RED : DIM);
+    }
+
+    /**
+     * The "Fix volume or sound problems" switch (pref {@code skip_keys_in_apps}, issue
+     * #14). A focusable row like the switch rows on the main screen, with its
+     * explanation underneath instead of in a tooltip. OK toggles it. The screen opens
+     * with the focus on OK, so the row is one press of UP away.
+     */
+    private LinearLayout buildKeysOption() {
+        final Prefs prefs = new Prefs(this);
+        final LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(20), dp(12), dp(20), dp(12));
+        row.setFocusable(true);
+        row.setClickable(true);
+        row.setBackground(getDrawable(R.drawable.row_focus_bg));
+
+        final Switch sw = new Switch(this);
+        sw.setChecked(prefs.isSkipKeysInApps());
+        sw.setFocusable(false);
+        sw.setClickable(false);
+        LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        swLp.rightMargin = dp(16);
+        row.addView(sw, swLp);
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        TextView title = new TextView(this);
+        title.setText(R.string.switch_keys);
+        title.setTextSize(17);
+        title.setTextColor(Colors.NEUTRAL);
+        texts.addView(title);
+        TextView tip = new TextView(this);
+        tip.setText(R.string.switch_keys_tip);
+        tip.setTextSize(14);
+        tip.setTextColor(DIM);
+        tip.setPadding(0, dp(4), 0, 0);
+        texts.addView(tip);
+        row.addView(texts, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                boolean on = !sw.isChecked();
+                sw.setChecked(on);
+                prefs.setSkipKeysInApps(on);
+                HijackService.onKeyFilterOptionChanged();
+                if (on) showKeyCodeButtonsToast(prefs);
+            }
+        });
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(14);
+        row.setLayoutParams(lp);
+        return row;
+    }
+
+    /**
+     * Turning the option on: names the mapped buttons that send a key code, since those
+     * stop working inside other apps.
+     */
+    private void showKeyCodeButtonsToast(Prefs prefs) {
+        List<String> names = KeyBadges.keyCodeButtonNames(this, prefs);
+        if (names.isEmpty()) return;
+        String joined = android.text.TextUtils.join(", ", names);
+        Toast.makeText(this, getString(names.size() == 1
+                ? R.string.toast_keys_one : R.string.toast_keys_many, joined),
+                Toast.LENGTH_LONG).show();
     }
 
     /**

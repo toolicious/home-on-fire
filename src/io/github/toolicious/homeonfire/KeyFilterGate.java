@@ -8,7 +8,7 @@ import java.util.Map;
 
 /**
  * Decides when the service's key filter ({@code FLAG_REQUEST_FILTER_KEY_EVENTS}) is on,
- * for the "Don't read buttons in other apps" option (issue #14). While any service filters
+ * for the "Fix volume or sound problems" option (issue #14). While any service filters
  * keys, held keys lose their repeats on some TVs (volume moves one step only), and some
  * apps lose their sound. With the option on, the filter is only on in the target, on
  * Amazon's own screens and while a button is being learned.

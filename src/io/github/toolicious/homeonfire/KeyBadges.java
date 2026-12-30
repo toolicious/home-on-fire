@@ -167,6 +167,66 @@ public final class KeyBadges {
         return ss;
     }
 
+    /**
+     * Friendly name for a bound launch keycode. Covers the buttons a Fire remote
+     * actually delivers to us (color, number, channel, media, captions/teletext);
+     * anything else falls back to the framework name with KEYCODE_ stripped.
+     */
+    public static CharSequence keycodeLabel(Context ctx, int kc) {
+        switch (kc) {
+            // Color buttons render as a matching colored circle + word.
+            case android.view.KeyEvent.KEYCODE_PROG_RED: return colorLabel(0, ctx.getString(R.string.key_red));
+            case android.view.KeyEvent.KEYCODE_PROG_GREEN: return colorLabel(1, ctx.getString(R.string.key_green));
+            case android.view.KeyEvent.KEYCODE_PROG_YELLOW: return colorLabel(2, ctx.getString(R.string.key_yellow));
+            case android.view.KeyEvent.KEYCODE_PROG_BLUE: return colorLabel(3, ctx.getString(R.string.key_blue));
+            case android.view.KeyEvent.KEYCODE_CHANNEL_UP: return ctx.getString(R.string.key_channel_up);
+            case android.view.KeyEvent.KEYCODE_CHANNEL_DOWN: return ctx.getString(R.string.key_channel_down);
+            case android.view.KeyEvent.KEYCODE_CAPTIONS: return ctx.getString(R.string.key_subtitles);
+            case android.view.KeyEvent.KEYCODE_TV_TELETEXT: return ctx.getString(R.string.key_teletext);
+            // Media keys render as a vector icon + word (the Fire font shows the
+            // media Unicode glyphs as color emoji).
+            case android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+            case android.view.KeyEvent.KEYCODE_MEDIA_PLAY:
+                return iconLabel(ctx, R.drawable.ic_media_play, ctx.getString(R.string.key_play));
+            case android.view.KeyEvent.KEYCODE_MEDIA_REWIND:
+                return iconLabel(ctx, R.drawable.ic_media_rewind, ctx.getString(R.string.key_rewind));
+            case android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
+                return iconLabel(ctx, R.drawable.ic_media_forward, ctx.getString(R.string.key_forward));
+            default: break;
+        }
+        if (kc >= android.view.KeyEvent.KEYCODE_0 && kc <= android.view.KeyEvent.KEYCODE_9) {
+            return ctx.getString(R.string.key_number, kc - android.view.KeyEvent.KEYCODE_0);
+        }
+        String name = android.view.KeyEvent.keyCodeToString(kc);
+        if (name != null && name.startsWith("KEYCODE_")) name = name.substring("KEYCODE_".length());
+        return name;
+    }
+
+    /**
+     * The mapped buttons that send their own key code, as plain words for a toast. Those
+     * stop working in other apps while the volume and sound option is on (issue #14).
+     * Plain words, because a toast may drop the icons and colored dots the value boxes
+     * use. Empty when the mapping is off or only app buttons are mapped.
+     */
+    public static java.util.List<String> keyCodeButtonNames(Context ctx, Prefs prefs) {
+        java.util.List<String> names = new java.util.ArrayList<String>();
+        if (!prefs.isLaunchKeyEnabled()) return names;
+        addKeyCodeName(ctx, names, prefs.getLaunchKeycode());
+        addKeyCodeName(ctx, names, prefs.getAmazonKeycode());
+        for (CustomMap m : prefs.getCustomMaps()) {
+            if (!m.app.isEmpty()) addKeyCodeName(ctx, names, m.keyCode);
+        }
+        return names;
+    }
+
+    private static void addKeyCodeName(Context ctx, java.util.List<String> names, int keyCode) {
+        if (keyCode == Prefs.DEFAULT_LAUNCH_KEYCODE) return;
+        // Strip the dot and the icon placeholder in front of the word.
+        String name = keycodeLabel(ctx, keyCode).toString()
+                .replace("\uFFFC", "").replace("\u25CF", "").trim();
+        if (!names.contains(name)) names.add(name);
+    }
+
     private static Drawable loadTinted(Context ctx, int resId) {
         Drawable d = ctx.getDrawable(resId);
         if (d != null) {

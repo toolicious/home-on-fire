@@ -263,7 +263,7 @@ public class HijackService extends AccessibilityService {
      */
     private Prefs prefs;
 
-    /** The "Don't read buttons in other apps" option (issue #14). Set in onServiceConnected. */
+    /** The "Fix volume or sound problems" option (issue #14). Set in onServiceConnected. */
     private KeyFilter keyFilter;
 
     @Override
@@ -1558,8 +1558,8 @@ public class HijackService extends AccessibilityService {
     }
 
     /**
-     * Whether this window needs the remote's keys, for the "Don't read buttons in other
-     * apps" option (issue #14). On in the target, our own screens, Amazon home and the rest
+     * Whether this window needs the remote's keys, for the "Fix volume or sound problems"
+     * option (issue #14). On in the target, our own screens, Amazon home and the rest
      * of Amazon's own UI, and while a button is being learned. Off in any other app, Amazon
      * apps with a Leanback entry and the HDMI picture included. Decor, containers, the
      * long-press panel and the Appstore leave it as it is.
@@ -1587,7 +1587,7 @@ public class HijackService extends AccessibilityService {
         return KeyFilterGate.Need.KEEP;
     }
 
-    /** Config screen: the "Don't read buttons in other apps" switch changed. */
+    /** Log screen: the "Fix volume or sound problems" switch changed. */
     static void onKeyFilterOptionChanged() {
         HijackService svc = sInstance;
         if (svc != null && svc.keyFilter != null) svc.keyFilter.onOptionChanged();
