@@ -2542,17 +2542,11 @@ public class MainActivity extends Activity {
             Toast.makeText(this, R.string.toast_no_target, Toast.LENGTH_SHORT).show();
             return;
         }
-        PackageManager pm = getPackageManager();
-        Intent i = pm.getLeanbackLaunchIntentForPackage(target);
-        if (i == null) i = pm.getLaunchIntentForPackage(target);
-        if (i == null) {
+        if (!TargetIntents.start(this, target, true, false)) {
             Toast.makeText(this,
                     getString(R.string.toast_target_missing, target),
                     Toast.LENGTH_LONG).show();
-            return;
         }
-        i.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        startActivity(i);
     }
 
     /**

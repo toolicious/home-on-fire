@@ -72,25 +72,14 @@ public class BootReceiver extends BroadcastReceiver {
             return;
         }
 
-        Intent launch = pm.getLeanbackLaunchIntentForPackage(target);
-        if (launch == null) launch = pm.getLaunchIntentForPackage(target);
-        if (launch == null) {
-            Log.w(HijackService.TAG, "Boot: target not launchable: " + target);
-            return;
-        }
-        // Mirror HijackService.launchTarget: if the target declares a HOME
-        // activity, add CATEGORY_HOME so a Back press right after boot stops
-        // in the target instead of falling through to the Amazon launcher.
-        // addCategory must precede setFlags (setFlags replaces flags).
-        Intent probe = new Intent(Intent.ACTION_MAIN);
-        probe.addCategory(Intent.CATEGORY_HOME);
-        probe.setPackage(target);
-        if (!pm.queryIntentActivities(probe, 0).isEmpty()) {
-            launch.addCategory(Intent.CATEGORY_HOME);
-        }
-        launch.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        // Mirror HijackService.launchTarget: the target's home page, and CATEGORY_HOME
+        // if it declares a HOME activity, so a Back press right after boot stops in the
+        // target instead of falling through to the Amazon launcher.
         try {
-            ctx.startActivity(launch);
+            if (!TargetIntents.start(ctx, target, true, true)) {
+                Log.w(HijackService.TAG, "Boot: target not launchable: " + target);
+                return;
+            }
             // Fire OS can finish starting Amazon Home after accepting this launch.
             // Let the accessibility service recover once if it sees that handoff.
             recoverHomeUntil = SystemClock.elapsedRealtime() + HOME_RECOVERY_WINDOW_MS;

@@ -1680,22 +1680,16 @@ public class HijackService extends AccessibilityService {
      *   redirect.
      */
     private boolean launchTarget(String target, String reasonForLog, boolean withMask) {
-        PackageManager pm = getPackageManager();
-        Intent intent = pm.getLeanbackLaunchIntentForPackage(target);
-        if (intent == null) intent = pm.getLaunchIntentForPackage(target);
-        if (intent == null) {
-            Log.w(TAG, "Target package not installed or not launchable: " + target);
-            return false;
-        }
-        // If the target declares itself as a home activity, mark this
-        // launch as a HOME action so back-stack handling treats it as
-        // such. We probe once. The call is cheap.
-        if (canHandleHome(pm, target)) {
-            intent.addCategory(Intent.CATEGORY_HOME);
-        }
-        intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        // The configured target opens on its home page. A mapped button's app opens on its
+        // launcher entry, since the button opens an app and not a home screen. If the
+        // package declares a home activity, the launch carries CATEGORY_HOME so
+        // back-stack handling treats it as such.
+        boolean asTarget = target.equals(prefs.getTargetPackage());
         try {
-            startActivity(intent);
+            if (!TargetIntents.start(this, target, asTarget, true)) {
+                Log.w(TAG, "Target package not installed or not launchable: " + target);
+                return false;
+            }
             // Do NOT clear cachedHomeTabBounds here. Amazon home can
             // resurface without firing a fresh HomeActivity_vNext WSE
             // (e.g. when Fire OS resumes it from the back stack after
@@ -2616,14 +2610,6 @@ public class HijackService extends AccessibilityService {
         } catch (Exception e) {
             Log.e(TAG, "Failed to open self", e);
         }
-    }
-
-    /** Returns true if the target package has an Activity that handles HOME. */
-    private boolean canHandleHome(PackageManager pm, String pkg) {
-        Intent probe = new Intent(Intent.ACTION_MAIN);
-        probe.addCategory(Intent.CATEGORY_HOME);
-        probe.setPackage(pkg);
-        return !pm.queryIntentActivities(probe, 0).isEmpty();
     }
 
     // FOS7 5-second-delay masking overlay.
