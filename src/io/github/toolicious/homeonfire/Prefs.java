@@ -120,6 +120,20 @@ public class Prefs {
         sp.edit().putBoolean(KEY_MENU_LP, enabled).apply();
     }
 
+    private static final String KEY_SKIP_KEYS_IN_APPS = "skip_keys_in_apps";
+
+    /**
+     * When true, the service stops filtering keys while another app is in front, see
+     * {@link KeyFilter}. Off by default (issue #14).
+     */
+    public boolean isSkipKeysInApps() {
+        return sp.getBoolean(KEY_SKIP_KEYS_IN_APPS, false);
+    }
+
+    public void setSkipKeysInApps(boolean enabled) {
+        sp.edit().putBoolean(KEY_SKIP_KEYS_IN_APPS, enabled).apply();
+    }
+
     // KEY_APPS_REDIRECT is legacy: the old standalone "Replace Apps button" toggle. It
     // is only read once by maybeMigrateAppsToMap() to fold that setting into the launcher
     // slot, then cleared. No runtime code consumes it anymore.

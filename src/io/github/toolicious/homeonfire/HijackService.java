@@ -263,6 +263,9 @@ public class HijackService extends AccessibilityService {
      */
     private Prefs prefs;
 
+    /** The "Don't read buttons in other apps" option (issue #14). Set in onServiceConnected. */
+    private KeyFilter keyFilter;
+
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
@@ -299,6 +302,8 @@ public class HijackService extends AccessibilityService {
                 root.recycle();
             }
         }
+        keyFilter = new KeyFilter(this, prefs, mainHandler);
+        keyFilter.onConnected(keyNeedForPackage(currentForegroundPkg));
         registerScreenOnReceiver();
         // Delayed so whatever is on screen has finished building its tree.
         mainHandler.postDelayed(new Runnable() {
@@ -696,6 +701,12 @@ public class HijackService extends AccessibilityService {
 
         int type = event.getEventType();
         if (type == AccessibilityEvent.TYPE_VIEW_FOCUSED) {
+            // Amazon home can come back without a window event, its focus events still come.
+            if (prefs.isSkipKeysInApps()) {
+                CharSequence focusPkg = event.getPackageName();
+                String p = focusPkg != null ? focusPkg.toString() : null;
+                keyFilter.onWindow(keyNeedForPackage(p), "focus in " + p);
+            }
             handleFocusEvent(event);
             return;
         }
@@ -721,6 +732,9 @@ public class HijackService extends AccessibilityService {
             currentForegroundPkg = pkgStr;
             currentForegroundCls = clsStr;
             frontChanged = true;
+        }
+        if (prefs.isSkipKeysInApps()) {
+            keyFilter.onWindow(keyNeedForWindow(pkgStr, clsStr), pkgStr + "/" + clsStr);
         }
 
         // Learn mode (beta universal redirect): the config screen asked us to capture
@@ -1271,8 +1285,9 @@ public class HijackService extends AccessibilityService {
         long debounce = prefs.isEscapeDoublePress()
                 ? HIJACK_DEBOUNCE_MS : DUPLICATE_EVENT_GUARD_MS;
         if (now - lastHijackAt < debounce) {
-            boolean backSinceHijack = lastKeyCode == KeyEvent.KEYCODE_BACK
-                    && lastKeyTime > lastHijackAt;
+            // Keys we did not see (other app in front, issue #14) may have held a Back.
+            boolean backSinceHijack = (lastKeyCode == KeyEvent.KEYCODE_BACK
+                    && lastKeyTime > lastHijackAt) || keyFilter.keysUnseenSince(lastHijackAt);
             if (!backSinceHijack) {
                 if (prefs.isVerboseLogging()) {
                     Log.i(TAG, "Auto-hijack skipped: within " + debounce + "ms guard,"
@@ -1409,8 +1424,11 @@ public class HijackService extends AccessibilityService {
         String cameFrom = brandedPkg != null && brandedPkg.equals(currentForegroundPkg)
                 ? previousForegroundPkg
                 : currentForegroundPkg;
-        boolean backedOut = lastKeyCode == KeyEvent.KEYCODE_BACK
-                && now - lastKeyTime < BACK_OUT_WINDOW_MS;
+        // Unseen keys (issue #14) count as a Back, otherwise Back would loop into the app.
+        // A second press of the same button inside its app then opens the target instead.
+        boolean backedOut = (lastKeyCode == KeyEvent.KEYCODE_BACK
+                && now - lastKeyTime < BACK_OUT_WINDOW_MS)
+                || keyFilter.keysUnseenSince(now - BACK_OUT_WINDOW_MS);
         if (appToLaunch.equals(cameFrom) && backedOut
                 && now - lastWindowLaunchAt >= LAUNCH_CHAIN_MS) {
             String target = prefs.getTargetPackage();
@@ -1539,6 +1557,42 @@ public class HijackService extends AccessibilityService {
         return !leanback;
     }
 
+    /**
+     * Whether this window needs the remote's keys, for the "Don't read buttons in other
+     * apps" option (issue #14). On in the target, our own screens, Amazon home and the rest
+     * of Amazon's own UI, and while a button is being learned. Off in any other app, Amazon
+     * apps with a Leanback entry and the HDMI picture included. Decor, containers, the
+     * long-press panel and the Appstore leave it as it is.
+     */
+    private KeyFilterGate.Need keyNeedForWindow(String pkg, String cls) {
+        KeyFilterGate.Need byPkg = keyNeedForPackage(pkg);
+        if (byPkg != KeyFilterGate.Need.KEEP || pkg == null) return byPkg;
+        if (isSystemDecorPkg(pkg) || isLongPressPanel(pkg, cls) || AMAZON_APPS_GRID.equals(pkg)
+                || !isRealContentClass(cls)) {
+            return KeyFilterGate.Need.KEEP;
+        }
+        return isShellWindow(pkg, cls) ? KeyFilterGate.Need.ON : KeyFilterGate.Need.OFF;
+    }
+
+    /** The windows that need keys whatever their class: ON for those, else KEEP. */
+    private KeyFilterGate.Need keyNeedForPackage(String pkg) {
+        if (sLearnListener != null || sWindowLearnListener != null
+                || MainActivity.hasPendingLearn()) {
+            return KeyFilterGate.Need.ON;
+        }
+        if (pkg != null && (pkg.equals(getPackageName()) || isAmazonHomePackage(pkg)
+                || pkg.equals(prefs.getTargetPackage()))) {
+            return KeyFilterGate.Need.ON;
+        }
+        return KeyFilterGate.Need.KEEP;
+    }
+
+    /** Config screen: the "Don't read buttons in other apps" switch changed. */
+    static void onKeyFilterOptionChanged() {
+        HijackService svc = sInstance;
+        if (svc != null && svc.keyFilter != null) svc.keyFilter.onOptionChanged();
+    }
+
     /** Hands a window that newly came to the front, other than Amazon home, to the visit. */
     private void onVisitWindow(String pkg, String cls) {
         ShellVisit.Kind kind = ShellVisit.isPassthroughClass(cls) ? ShellVisit.Kind.PASSTHROUGH
@@ -1609,6 +1663,7 @@ public class HijackService extends AccessibilityService {
             BootReceiver.cancelHomeRecovery();
             trackKeyState(keyCode);
         }
+        keyFilter.onKey(event);
 
         // Learn mode: the config screen asked us to capture the next assignable
         // key so the user can bind it as the launch key (same-process handoff).

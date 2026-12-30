@@ -52,7 +52,7 @@ public class MainActivity extends Activity {
     /** Round launch button on the right of the target row. */
     private TextView launchBtn;
     private Switch accessSwitch, hijackSwitch, bootSwitch, verboseSwitch, menuLpSwitch,
-            launchKeyEnabledSwitch;
+            launchKeyEnabledSwitch, skipKeysSwitch;
 
     /** The map-custom-buttons switch-row (left half); pinned into the vertical focus chain. */
     private LinearLayout launchKeyRow;
@@ -496,7 +496,46 @@ public class MainActivity extends Activity {
                 prefToggle(new PrefSetter() {
                     @Override public void set(boolean v) { prefs.setMenuLongPressLaunch(v); }
                 }));
+        skipKeysSwitch = makeSwitchRow(content,
+                getString(R.string.switch_keys),
+                getString(R.string.switch_keys_tip),
+                prefs.isSkipKeysInApps(),
+                prefToggle(new PrefSetter() {
+                    @Override public void set(boolean v) {
+                        prefs.setSkipKeysInApps(v);
+                        HijackService.onKeyFilterOptionChanged();
+                        if (v) showKeyCodeButtonsToast();
+                    }
+                }));
         addVerboseRow(content);
+    }
+
+    /**
+     * Turning "Don't read buttons in other apps" on: names the mapped buttons that send a
+     * key code, since those stop working inside other apps (issue #14). Plain words, as a
+     * toast may drop the icons and colored dots the value boxes use.
+     */
+    private void showKeyCodeButtonsToast() {
+        if (!prefs.isLaunchKeyEnabled()) return;
+        java.util.List<String> names = new java.util.ArrayList<String>();
+        addKeyCodeName(names, prefs.getLaunchKeycode());
+        addKeyCodeName(names, prefs.getAmazonKeycode());
+        for (CustomMap m : prefs.getCustomMaps()) {
+            if (!m.app.isEmpty()) addKeyCodeName(names, m.keyCode);
+        }
+        if (names.isEmpty()) return;
+        String joined = android.text.TextUtils.join(", ", names);
+        Toast.makeText(this, getString(names.size() == 1
+                ? R.string.toast_keys_one : R.string.toast_keys_many, joined),
+                Toast.LENGTH_LONG).show();
+    }
+
+    private void addKeyCodeName(java.util.List<String> names, int keyCode) {
+        if (keyCode == Prefs.DEFAULT_LAUNCH_KEYCODE) return;
+        // Strip the dot and the icon placeholder in front of the word.
+        String name = keycodeLabel(keyCode).toString()
+                .replace("\uFFFC", "").replace("\u25CF", "").trim();
+        if (!names.contains(name)) names.add(name);
     }
 
     /**
@@ -2178,6 +2217,7 @@ public class MainActivity extends Activity {
         View accessRow = rowOf(accessSwitch);
         View bootRow = rowOf(bootSwitch);
         View menuRow = rowOf(menuLpSwitch);
+        View keysRow = rowOf(skipKeysSwitch);
         ensureId(escapeLongPair);
         ensureId(escapeDoublePair);
         // The settings rows form one column on the left, with every right-hand control
@@ -2187,7 +2227,7 @@ public class MainActivity extends Activity {
         // which lets a value box or an escape switch one line further down beat the row
         // directly underneath. The right-hand controls stay reachable via RIGHT.
         View[] column = {initialFocus, accessRow, hijackRow, launchKeyRow, bootRow, menuRow,
-                verboseRow};
+                keysRow, verboseRow};
         for (View v : column) {
             ensureId(v);
         }
@@ -2220,8 +2260,8 @@ public class MainActivity extends Activity {
             if (accessRow != null) coverBox.setNextFocusUpId(accessRow.getId());
             if (launchKeyRow != null) coverBox.setNextFocusDownId(launchKeyRow.getId());
         }
-        if (logBtn != null && menuRow != null) {
-            logBtn.setNextFocusUpId(menuRow.getId());
+        if (logBtn != null && keysRow != null) {
+            logBtn.setNextFocusUpId(keysRow.getId());
         }
     }
 
@@ -2621,6 +2661,7 @@ public class MainActivity extends Activity {
             bootSwitch.setChecked(prefs.getLaunchOnBoot());
             verboseSwitch.setChecked(prefs.isVerboseLogging());
             menuLpSwitch.setChecked(prefs.isMenuLongPressLaunch());
+            skipKeysSwitch.setChecked(prefs.isSkipKeysInApps());
             launchKeyEnabledSwitch.setChecked(prefs.isLaunchKeyEnabled());
         } finally {
             suppressSwitchEvents = false;
@@ -2657,6 +2698,7 @@ public class MainActivity extends Activity {
         setRowEnabled(bootSwitch, accessOn);
         setRowEnabled(verboseSwitch, accessOn);
         setRowEnabled(menuLpSwitch, accessOn);
+        setRowEnabled(skipKeysSwitch, accessOn);
         setRowEnabled(launchKeyEnabledSwitch, accessOn);
         // The value box is gated on both the service AND the shortcut toggle.
         updateLaunchKeyBoxState();

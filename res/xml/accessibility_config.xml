@@ -10,7 +10,9 @@
   dispatches them, so we can intercept the Back key on the Amazon home
   screen and redirect to our target app instead. KEYCODE_HOME is
   system-reserved on Fire OS and not delivered here; only Back and
-  other ordinary keys arrive.
+  other ordinary keys arrive. With "Don't read buttons in other apps"
+  on, KeyFilter takes the flag out at runtime while another app is in
+  front (issue #14).
 
   canRetrieveWindowContent=true is needed to query the foreground
   package live via getRootInActiveWindow() when the cached tracker is
