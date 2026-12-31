@@ -109,6 +109,8 @@ final class HomePress {
     static final long OWNS_MS = 5_000L;
     /** See {@link Quiet#VERIFY}. */
     static final long VERIFY_MS = 700L;
+    /** An Apps grid window this soon after a press comes from an Apps press before it. */
+    static final long APPS_LATE_MS = 300L;
 
     /** Not 0: the clock of a test can start there. */
     private static final long NEVER = Long.MIN_VALUE / 2;
@@ -267,6 +269,14 @@ final class HomePress {
     /** An app other than the target and Amazon home came to the front. */
     void onOtherApp() {
         owns = false;
+    }
+
+    /**
+     * Amazon's Apps grid came up, and Amazon home comes next from there. Its window lagged
+     * the Apps button by up to 1.2 s on the TV, so Home can have been pressed in between.
+     */
+    void onAppsGrid(long now) {
+        if (now - pressAt >= APPS_LATE_MS) owns = false;
     }
 
     /** We sent GLOBAL_ACTION_HOME. Its message is ours, and the user wants Amazon home. */

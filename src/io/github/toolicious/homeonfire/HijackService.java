@@ -1387,6 +1387,9 @@ public class HijackService extends AccessibilityService {
             // home it hands over to can be told from a Home press in both cases.
             if (AMAZON_APPS_GRID.equals(pkgStr) && isAppsGridWindow(clsStr)) {
                 lastAppsGridAt = System.currentTimeMillis();
+                // On Fire OS 8 this window only has a container class, so the tracking
+                // above does not count it as an app.
+                homePress.onAppsGrid(lastAppsGridAt);
             } else if (lastAppsGridAt != 0L && isRealContentClass(clsStr)
                     && !AMAZON_APPS_GRID.equals(pkgStr)
                     && !AMAZON_LAUNCHER.equals(pkgStr) && !KIDS_LAUNCHER.equals(pkgStr)) {

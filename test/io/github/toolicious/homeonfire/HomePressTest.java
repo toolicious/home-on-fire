@@ -234,9 +234,19 @@ public final class HomePressTest {
     private static void appsButtonRightAfterHome() {
         Tv tv = new Tv();
         tv.press(110_000);
-        tv.hp.onOtherApp();
+        tv.hp.onAppsGrid(111_800);
         check("Home then Apps: Apps window is on its own",
                 tv.amazonHome(112_300) == Arrival.NO_MESSAGE);
+        check("Home then Apps: no check that would leave the Apps screen", !tv.recheck(113_000));
+
+        // The grid's window can lag the button by more than a second. Pressed before Home,
+        // it does not take the press back.
+        Tv late = new Tv();
+        late.press(115_000);
+        late.hp.onAppsGrid(115_200);
+        check("Apps, Home, late Apps window: Amazon home belongs to Home",
+                late.amazonHome(115_600) == Arrival.PRESS);
+        check("Apps, Home, late Apps window: check looks", late.recheck(116_100));
     }
 
     /** Our GLOBAL_ACTION_HOME sends a message too, 0.84 and 1.24 s after the call. */
