@@ -6,7 +6,6 @@ import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.Activity;
 import android.graphics.Typeface;
 import android.os.Build;
-import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -65,9 +64,13 @@ public class LogViewerActivity extends Activity {
     /** Fire OS 6: {@link HomeService} redirects Home, not the accessibility service. */
     private boolean usesHomeService;
 
+    /**
+     * Builds the screen here and not in onCreate, so that it shows a Home press made while
+     * it stayed open in the background.
+     */
     @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
+    protected void onResume() {
+        super.onResume();
         serviceBound = isServiceBound();
         usesHomeService = HomeService.isUsed();
 
