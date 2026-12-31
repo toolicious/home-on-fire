@@ -462,6 +462,30 @@ public class HijackService extends AccessibilityService {
         }
     }
 
+    /**
+     * Amazon home sent a window after the boot start, with the Home replacement off. If it
+     * covered the target, the target starts once more. It sends only one window, and the
+     * query can lag behind that, so with the target in front this looks again.
+     */
+    private void recoverBootStart(final String target, boolean secondLook) {
+        String front = currentForegroundPackage();
+        if (secondLook) {
+            correctFront(front);
+            if (!isAmazonHomePackage(front)) return;
+        }
+        boolean targetInFront = target.equals(front);
+        BootStart.Stage boot = BootReceiver.BOOT.takeAmazonHome(targetInFront,
+                SystemClock.elapsedRealtime());
+        if (boot == BootStart.Stage.RECOVER && prefs.getLaunchOnBoot()
+                && System.currentTimeMillis() >= bypassUntil) {
+            launchTarget(target, "Boot: Amazon Home covered the boot launch", false, Start.BOOT);
+        } else if (targetInFront) {
+            mainHandler.postDelayed(new Runnable() {
+                @Override public void run() { recoverBootStart(target, true); }
+            }, HomePress.VERIFY_MS);
+        }
+    }
+
     /** Home presses as Fire OS announces them, see {@link HomePress}. */
     private HomePress homePress = new HomePress();
     /** The window that hears about them. Null with the old Home method. */
@@ -1799,19 +1823,17 @@ public class HijackService extends AccessibilityService {
         // home over that start, or over the one from BOOT_COMPLETED, about 10 s later
         // (Fire OS 7.7.1.8, PR #17). With the Home replacement on, the redirect below
         // covers that like any Home press, so the pending recovery is only used up here.
-        BootStart.Stage boot = BootReceiver.BOOT.takeAmazonHome(SystemClock.elapsedRealtime());
+        long sinceBoot = SystemClock.elapsedRealtime();
+        if (!hijackOn && BootReceiver.BOOT.pending(sinceBoot) == BootStart.Stage.RECOVER) {
+            recoverBootStart(target, false);
+            return;
+        }
+        BootStart.Stage boot = BootReceiver.BOOT.takeAmazonHome(false, sinceBoot);
         if (boot == BootStart.Stage.START && prefs.getLaunchOnBoot()) {
             launchForBoot(target, "Boot (service): Amazon home came up");
             return;
         }
-        if (!hijackOn) {
-            if (boot == BootStart.Stage.RECOVER && prefs.getLaunchOnBoot()
-                    && now >= bypassUntil) {
-                launchTarget(target, "Boot: Amazon Home covered the boot launch",
-                        false, Start.BOOT);
-            }
-            return;
-        }
+        if (!hijackOn) return;
 
         // The last launch has not brought its app up yet. Another start would queue up
         // behind it in the app-switch lock, or run into it while the app is loading.

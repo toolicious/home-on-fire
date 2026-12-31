@@ -13,7 +13,7 @@ package io.github.toolicious.homeonfire;
  * away if Amazon home is already in front and sends no window. After that start Amazon
  * home may cover the target once more (PR #17), and one more start is allowed for that.
  * BOOT_COMPLETED stays as the fallback, and holds back once the service has started the
- * target.
+ * target. In PR #17 Amazon home came about 10 s after it, so it allows one more start too.
  *
  * A key, a Home press, a mapped button, the long press or an app that comes to the front
  * ends the window, so nobody who went to Amazon home on purpose is pulled back.
@@ -75,11 +75,15 @@ final class BootStart {
 
     /**
      * An Amazon home window. Returns the stage it uses up. A window right after a boot
-     * start belongs to that start and leaves the recovery armed.
+     * start belongs to that start and leaves the recovery armed. So does a late one, with
+     * the target still in front.
      */
-    Stage takeAmazonHome(long now) {
+    Stage takeAmazonHome(boolean targetInFront, long now) {
         Stage s = pending(now);
-        if (s == Stage.RECOVER && now - launchAt < RECOVERY_GUARD_MS) return Stage.NONE;
+        if (s == Stage.RECOVER
+                && (targetInFront || now - launchAt < RECOVERY_GUARD_MS)) {
+            return Stage.NONE;
+        }
         cancel();
         return s;
     }
@@ -128,10 +132,18 @@ final class BootStart {
 
     /**
      * BOOT_COMPLETED. Once the service has started the target, it starts it again only if
-     * Amazon home is in front and nobody pressed a key or Home since that start.
+     * Amazon home is in front and nobody pressed a key or Home since that start. With the
+     * target in front, it arms the recovery, unless somebody pressed a key since the boot.
+     *
+     * @param homeAnnounced a Home press reaches us before Amazon home does. Without that,
+     *                      the recovery would undo the first Home press
      */
-    Receiver onBootCompleted(boolean targetInFront, boolean appInFront, boolean amazonHomeInFront) {
-        if (targetInFront) return Receiver.TARGET_IN_FRONT;
+    Receiver onBootCompleted(boolean targetInFront, boolean appInFront,
+                             boolean amazonHomeInFront, boolean homeAnnounced, long now) {
+        if (targetInFront) {
+            if (homeAnnounced && actionAt == NEVER) arm(Stage.RECOVER, now + RECOVERY_MS);
+            return Receiver.TARGET_IN_FRONT;
+        }
         if (appInFront) return Receiver.APP_IN_FRONT;
         if (targetLaunchedAt != NEVER
                 && !(amazonHomeInFront && actionAt < targetLaunchedAt)) {

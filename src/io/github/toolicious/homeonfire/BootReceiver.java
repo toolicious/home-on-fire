@@ -69,7 +69,8 @@ public class BootReceiver extends BroadcastReceiver {
         boolean amazonHome = front != null && HijackService.isAmazonHomePackage(front);
         boolean appInFront = front != null && !amazonHome && !target.equals(front)
                 && pm.getLeanbackLaunchIntentForPackage(front) != null;
-        switch (BOOT.onBootCompleted(target.equals(front), appInFront, amazonHome)) {
+        switch (BOOT.onBootCompleted(target.equals(front), appInFront, amazonHome,
+                !prefs.isOldHomeMethod(), SystemClock.elapsedRealtime())) {
             case TARGET_IN_FRONT:
                 Log.i(HijackService.TAG, "Boot (BOOT_COMPLETED): target already in front");
                 return;
