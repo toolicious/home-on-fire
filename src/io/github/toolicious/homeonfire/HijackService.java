@@ -491,10 +491,12 @@ public class HijackService extends AccessibilityService {
         return svc != null && svc.homePress.announces();
     }
 
-    /** True while the config screen learns a button. */
+    /**
+     * True while the config screen waits for a button. Its question about that button does
+     * not count: it stays open after the user has left the screen with Home.
+     */
     private static boolean isLearning() {
-        return sLearnListener != null || sWindowLearnListener != null
-                || MainActivity.hasPendingLearn();
+        return sLearnListener != null || sWindowLearnListener != null;
     }
 
     /**
