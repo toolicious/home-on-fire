@@ -14,8 +14,8 @@ import android.util.Log;
 import android.view.WindowManager;
 
 /**
- * Invisible activity in a task of its own that waits in the background. {@link HomeService}
- * needs it on Fire OS 6 for two things.
+ * Invisible activity in a task of its own that waits in the background, for
+ * {@link HomeService} on Fire OS 6.
  *
  * It gets the launcher past the wait after Home. Android 7.1 queues every start for 5 s
  * after a Home press, also one from the alarm service. But {@code AppTask.moveToFront()}
@@ -23,8 +23,6 @@ import android.view.WindowManager;
  * {@code ActivityStarter} skips the lock for the app whose activity is resumed, so from here
  * the launcher starts at once. Android 5 and 6 check the lock as us, so there the task stays
  * where it is and {@link TaskLaunch} falls back.
- *
- * It also makes {@link FrontCheck} work, which tells whether Amazon home is in front.
  *
  * Whenever it comes to the front, it goes back right after, with or without a launcher to
  * start. Its window takes no keys and no touches.

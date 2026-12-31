@@ -16,9 +16,9 @@ import android.util.Log;
  * Starts {@link HomeService} after a boot of Fire OS 6, long before {@link BootReceiver}.
  *
  * Android hands a boot message to one app after the other, and the next message waits until
- * the last app is done. On the stick, BOOT_COMPLETED waited 8 s behind two other messages
- * and reached {@link BootReceiver} 43 s after power-on (2026-12-30). LOCKED_BOOT_COMPLETED is
- * the first one, sent about 23 s after power-on. It only goes to receivers that are marked as
+ * the last app is done. On the stick, BOOT_COMPLETED reached {@link BootReceiver} 43 s after
+ * power-on (2026-12-30) and this receiver after 35 s. LOCKED_BOOT_COMPLETED is the first
+ * message and arrived after 25 s (2026-12-31). It only goes to receivers that are marked as
  * directBootAware, and the priority puts this one first.
  *
  * It can come a moment before the user is unlocked. Android does not start the service and

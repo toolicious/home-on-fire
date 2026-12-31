@@ -8,19 +8,22 @@ package io.github.toolicious.homeonfire;
  * Fire OS 6 keeps its boot animation on the screen until Amazon home signals that it is
  * ready, or for 60 s without a signal. The signal is the secure setting {@link #SETTING}. A
  * launcher that covers Amazon home before that could keep the signal from coming, so it
- * starts right after the signal. The animation still runs then. On the stick (2026-12-30)
+ * starts right after the signal. The animation still runs then. On the stick (2026-12-31)
  * the times after power-on were:
- *  - 24 s: the user is unlocked and the service can start.
- *  - 0.3 to 0.5 s later: Fire OS opens Amazon home. A launcher that is already there would
- *    end up behind it.
- *  - 27 to 28 s: Amazon home sends the signal.
- *  - 30 s: the animation ends. Nobody can have opened an app before that, so nothing has to
- *    check what is in front.
+ *  - 24.3 s: the user is unlocked.
+ *  - 24.6 s: Fire OS opens Amazon home. A launcher that is already there would end up behind
+ *    it.
+ *  - 24.8 s: the service runs.
+ *  - 27.5 s: Amazon home sends the signal.
+ *  - 27.7 s: the launcher starts.
+ *  - 30.0 s: the animation ends, as in a boot without our start (29.8 s). Nobody can have
+ *    opened an app before that, so nothing has to check what is in front.
+ *  - 35.3 s: BOOT_COMPLETED arrives.
  *
- * The setting survives a boot, and it is not known when Fire OS sets it back. So only a
- * change to {@link #READY} counts as the signal. If the value is there from the beginning,
- * the launcher starts with BOOT_COMPLETED, which came 8 s after the service could start, and
- * once more if the signal comes after all.
+ * The setting survives a boot. The stick had already set it back when the service looked.
+ * Another device may do that later, so only a change to {@link #READY} counts as the signal.
+ * If the value is there from the beginning, the launcher starts with BOOT_COMPLETED or after
+ * {@link #SHORT_WAIT_MS}, and once more if the signal comes after all.
  *
  * Plain Java without Android classes, so test/BootCheckTest.java can drive it.
  */
