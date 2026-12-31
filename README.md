@@ -29,7 +29,7 @@ on current Fire OS 8.x (as of May 2026), and on Fire OS 6 and 7
 >
 > After a Home press, Fire OS 7 holds back every app for up to 5 seconds (an "app-switch lock"). Home on Fire now has Android's alarm service start your launcher, and the lock doesn't apply to it. If that doesn't work on your device, your launcher still comes up after those 5 seconds, and a loading animation (or a plain black screen, your choice) covers the wait. Fire OS 8 has no such lock.
 >
-> We don't have a Fire OS 7 device. Please tell us in [issue #18](https://github.com/toolicious/home-on-fire/issues/18) if it works on yours. Press <kbd>⌂ Home</kbd> once, then look at the **Home delay** line on the diagnostic log screen. It shows `skipped by alarm start` if it works, and `up to 5 s` if it doesn't.
+> We don't have a Fire OS 7 device. Please tell us in [issue #18](https://github.com/toolicious/home-on-fire/issues/18) if it works on yours. Press <kbd>⌂ Home</kbd> once, then look at the **Home delay** line on the diagnostic log screen. It shows `skipped by alarm start` if it works and `up to 5 s` if it doesn't.
 >
 > If Home stays slow, you can map a spare remote button to your launcher (in the app, under **Map custom buttons**). A color, number or media key never goes through Home, so nothing holds it back.
 
@@ -126,18 +126,16 @@ and the lock doesn't apply to it.
 
 An alarm normally has to be at least 5 seconds away. So while **Replace
 ⌂ Home button** is on, the app sets `min_futurity` to 0 in the system
-setting `alarm_manager_constants`. It needs the `WRITE_SECURE_SETTINGS`
-grant for that (see [Installation](#installation)). Other values in that
-setting stay as they are, and the old value comes back when you turn
-**Replace ⌂ Home button** or the accessibility service off. If you
-uninstall the app without doing that first, this removes the setting:
+setting `alarm_manager_constants`. Other values in that setting stay as
+they are, and the old value comes back when you turn **Replace ⌂ Home
+button** or the accessibility service off. If you uninstall the app
+without doing that first, this removes the setting:
 `adb shell settings delete global alarm_manager_constants`
 
 We could only test this in an emulator with Android 9. Please report in
 [issue #18](https://github.com/toolicious/home-on-fire/issues/18) how it
-works on your device. Without the grant, or if the alarm doesn't fire,
-your launcher comes up after the 5 seconds, behind a loading animation
-or a plain black screen.
+works on your device. If the alarm doesn't fire, your launcher comes up
+after the 5 seconds, behind a loading animation or a plain black screen.
 
 <p align="center">
   <img src="docs/loading-animation.png" alt="Home on Fire loading animation" width="640"><br>
@@ -421,9 +419,9 @@ Manual pipeline if you'd rather not use the script:
   press. Fire OS always opens it first. We can't avoid that because Amazon
   has closed the other ways.
 - **On Fire OS 7, your launcher can still take up to 5 seconds** after a
-  <kbd>⌂ Home</kbd> press, if the `WRITE_SECURE_SETTINGS` grant is missing
-  or the alarm start doesn't work on your device (see
-  [Compatibility](#compatibility)). A loading animation covers the wait.
+  <kbd>⌂ Home</kbd> press, if the alarm start doesn't work on your device
+  (see [Compatibility](#compatibility)). A loading animation covers the
+  wait.
 - **On Fire OS 6, Amazon home can show briefly after a boot**, until your
   launcher has loaded. Fire OS always opens it first.
 - **A kids profile can lock you in** if your custom launcher (Projectivy,
