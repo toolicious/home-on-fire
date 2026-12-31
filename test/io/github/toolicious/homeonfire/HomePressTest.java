@@ -102,6 +102,7 @@ public final class HomePressTest {
         ownMessageAfterEscape();
         launcherClosedWithoutMessage();
         lateWindowOverAnApp();
+        launcherKeepsClosing();
         learnModeAndReplaceHomeOff();
         neverAMessage();
         fireOs7();
@@ -298,6 +299,25 @@ public final class HomePressTest {
             check("late window: Back and Amazon home in front, launch, " + since + " ms",
                     HomePress.noMessageArrival(since, true, true, false) == Quiet.CONTINUE);
         }
+    }
+
+    /** A launcher that crashes right after each start. */
+    private static void launcherKeepsClosing() {
+        Tv tv = new Tv().announcing();
+        check("crash: one restart", tv.hp.takeRestart(TARGET, 140_000));
+        check("crash: not a second one", !tv.hp.takeRestart(TARGET, 141_500));
+        check("crash: nor a bit later", !tv.hp.takeRestart(TARGET, 160_000));
+        check("crash: again after 30 s", tv.hp.takeRestart(TARGET, 170_000));
+        tv.hp.onKey();
+        check("crash: again after a key", tv.hp.takeRestart(TARGET, 171_000));
+        check("crash: a new press launches", tv.press(172_000) == Outcome.LAUNCH);
+        check("crash: again after a press", tv.hp.takeRestart(TARGET, 173_500));
+
+        Tv button = new Tv().announcing();
+        check("crash: app of a mapped button, one restart",
+                button.hp.takeRestart("org.xbmc.kodi", 180_000));
+        check("crash: then the launcher", button.hp.takeRestart(TARGET, 182_000));
+        check("crash: the launcher once as well", !button.hp.takeRestart(TARGET, 183_500));
     }
 
     private static void learnModeAndReplaceHomeOff() {

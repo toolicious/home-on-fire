@@ -472,7 +472,6 @@ public class HijackService extends AccessibilityService {
     private long pressLaunchAt = 0L;
     /** See {@link #scheduleVerify}. */
     private Runnable pendingVerify;
-    private long verifiedLaunchAt = 0L;
     /** Whether "Fire OS announces Home presses" was logged since the service started. */
     private boolean announceLogged;
 
@@ -690,7 +689,7 @@ public class HijackService extends AccessibilityService {
                 }
                 String front = currentForegroundPackage();
                 correctFront(front);
-                if (!isAmazonHomePackage(front)) return;
+                if (!isAmazonHomePackage(front) || !mayRestart(app, now)) return;
                 launchTarget(app, "Amazon home came up without a Home press soon after"
                         + " our launch and stayed", true, Start.AGAIN);
             }
@@ -701,6 +700,16 @@ public class HijackService extends AccessibilityService {
                     + "ms after our launch, " + front + " in front, looking again in "
                     + HomePress.VERIFY_MS + "ms");
         }
+    }
+
+    /** {@link HomePress#takeRestart}, unless a key since our last launch explains Amazon home. */
+    private boolean mayRestart(String app, long now) {
+        if (lastKeyTime > lastHijackAt || keyFilter.keysUnseenSince(lastHijackAt)
+                || homePress.takeRestart(app, now)) {
+            return true;
+        }
+        Log.i(TAG, app + " closed again after a restart, staying on Amazon home");
+        return false;
     }
 
     /** Starts apps past the wait Fire OS 7 adds after Home. Null on Fire OS 8. */
@@ -1920,8 +1929,6 @@ public class HijackService extends AccessibilityService {
                     return;
                 }
                 if (quiet == HomePress.Quiet.VERIFY) {
-                    if (!appInFront && verifiedLaunchAt == lastHijackAt) return;
-                    verifiedLaunchAt = lastHijackAt;
                     scheduleVerify(appInFront ? target : lastLaunchedPkg, front, sinceLaunch);
                     return;
                 }
@@ -1977,6 +1984,7 @@ public class HijackService extends AccessibilityService {
                 return;
             }
         }
+        if (role == HomePress.Arrival.NO_MESSAGE && !mayRestart(target, now)) return;
         // lastHijackAt is armed inside launchTarget on success.
         if (launchTarget(target, "Redirected Home (from " + prev + ")")) {
             homeRedirectAt = lastHijackAt;

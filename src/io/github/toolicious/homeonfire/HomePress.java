@@ -111,6 +111,8 @@ final class HomePress {
     static final long VERIFY_MS = 700L;
     /** An Apps grid window this soon after a press comes from an Apps press before it. */
     static final long APPS_LATE_MS = 300L;
+    /** See {@link #takeRestart}. */
+    static final long RESTART_MS = 30_000L;
 
     /** Not 0: the clock of a test can start there. */
     private static final long NEVER = Long.MIN_VALUE / 2;
@@ -130,6 +132,9 @@ final class HomePress {
     /** It went out through an alarm, and the target has not shown a window since. */
     private boolean targetLoading;
     private long recheckAt = NEVER;
+    /** The last start that no press and no key asked for, and its app. */
+    private long restartAt = NEVER;
+    private String restartApp;
 
     /** Whether a real press came since the service started. */
     boolean announces() {
@@ -181,6 +186,7 @@ final class HomePress {
         relaunched = false;
         targetLoading = false;
         recheckAt = NEVER;
+        restartAt = NEVER;
         if (held) return Outcome.LEFT_ALONE;
         if (!hijackOn || !hasTarget) return Outcome.OFF;
         owns = true;
@@ -264,6 +270,19 @@ final class HomePress {
     /** A key went down: whatever Amazon home shows up next comes from that, not the press. */
     void onKey() {
         owns = false;
+        restartAt = NEVER;
+    }
+
+    /**
+     * Amazon home is in front without a press or a key since our last launch, so the app we
+     * launched closed by itself. Whether {@code app} may start now: only once in a row,
+     * because a launcher that crashes right away would keep starting forever.
+     */
+    boolean takeRestart(String app, long now) {
+        if (now - restartAt < RESTART_MS && app.equals(restartApp)) return false;
+        restartAt = now;
+        restartApp = app;
+        return true;
     }
 
     /** An app other than the target and Amazon home came to the front. */
