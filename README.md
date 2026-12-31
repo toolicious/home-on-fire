@@ -292,8 +292,9 @@ For updates, add `-r`:
 adb install -r home-on-fire.apk
 ```
 
-You can also download the APK on the Fire TV itself, for example with the
-**Downloader** app from the Amazon Appstore. Fire OS asks once if it may
+You can also download the APK on the Fire TV itself. Install the
+**Downloader** app from the Amazon Appstore and enter the code `8579047`.
+It always gets the latest release, not the beta. Fire OS asks once if it may
 install apps from unknown sources. You still need ADB for step 5.
 
 ### 5. Grant the permission
