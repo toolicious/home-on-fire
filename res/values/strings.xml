@@ -56,7 +56,7 @@
     <string name="escape_double_box_tip_fos7">Press ⌂ Home twice within a second to stay on the Amazon home screen instead of being sent back to your launcher. On Fire OS 7 this only works when your launcher opens right away. Turn this off if you often press ⌂ Home repeatedly and end up on Amazon home by accident. Press ◉ OK to switch it on or off.</string>
 
     <string name="switch_boot">Launch on boot</string>
-    <string name="switch_boot_tip">Open the target app automatically when the device boots or wakes from standby.</string>
+    <string name="switch_boot_tip">Open the target app automatically when the device boots. With Replace ⌂ Home button on, it also opens when the device wakes from standby.</string>
     <string name="switch_menu_lp">☰ Menu long-press opens this config screen</string>
     <string name="switch_menu_lp_tip">Hold the ☰ Menu button for half a second to open this config screen. This works in your launcher and on Amazon\'s own screens, not in other apps.</string>
     <string name="switch_keys">Fix volume or sound problems</string>
