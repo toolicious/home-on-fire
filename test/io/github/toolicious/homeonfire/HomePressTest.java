@@ -50,8 +50,11 @@ public final class HomePressTest {
         /** Runs a press launch that is due by {@code t}. */
         void at(long t) {
             if (launchDueAt != Long.MIN_VALUE && launchDueAt <= t) {
-                if (alarmStart) hp.onAlarmLaunched();
-                else hp.onLaunched(launchDueAt);
+                // A launch the system holds gets no check.
+                if (!fireOs7) {
+                    if (alarmStart) hp.onAlarmLaunched();
+                    else hp.onLaunched(launchDueAt);
+                }
                 launches++;
                 launchDueAt = Long.MIN_VALUE;
             }
@@ -64,7 +67,6 @@ public final class HomePressTest {
             Outcome o = hp.decide(kind, hijackOn, hasTarget, held, fireOs7, amazonHomeInFront,
                     launchHeld, t);
             if (o == Outcome.LAUNCH) launchDueAt = t + HomePress.LAUNCH_DELAY_MS;
-            if (o == Outcome.LAUNCH_NOW) launches++;
             return o;
         }
 
@@ -367,7 +369,9 @@ public final class HomePressTest {
         Tv front = new Tv();
         front.fireOs7 = true;
         front.amazonHomeInFront = true;
-        check("FOS7: Amazon home in front, launch now", front.press(210_000) == Outcome.LAUNCH_NOW);
+        check("FOS7: Amazon home in front, launch", front.press(210_000) == Outcome.LAUNCH);
+        front.at(210_050);
+        check("FOS7: not before Amazon home has started", front.launches == 0);
         check("FOS7: a window after that starts nothing",
                 front.amazonHome(210_400) == Arrival.PRESS && front.launches == 1);
 
@@ -440,7 +444,7 @@ public final class HomePressTest {
         failed.fireOs7 = true;
         failed.launchHeld = true;
         failed.amazonHomeInFront = true;
-        check("alarm failed: next press", failed.press(332_000) == Outcome.LAUNCH_NOW);
+        check("alarm failed: next press", failed.press(332_000) == Outcome.LAUNCH);
         check("alarm failed: double press", failed.press(332_500) == Outcome.HELD_BY_SYSTEM);
     }
 

@@ -543,8 +543,12 @@ public class HijackService extends AccessibilityService {
         boolean slowStart = isSlowStart();
         // A start that is still on its way belongs to an earlier press. This one decides anew.
         if (!slowStart) endAlarmLaunch();
+        // A panel or dialog of Amazon home is no reason to wait for its window, and after a
+        // standby it can be in front without having sent one.
+        boolean amazonHome = slowStart && (isAmazonHomeTracked()
+                || isAmazonHomePackage(currentForegroundPackage()));
         HomePress.Outcome outcome = homePress.decide(kind, prefs.isHijackEnabled(), hasTarget,
-                held, slowStart, onAmazonHomeActivity, launchPending(target), at);
+                held, slowStart, amazonHome, launchPending(target), at);
         String second = kind == HomePress.Kind.DOUBLE ? " " + gap + "ms after the last" : "";
         switch (outcome) {
             case LAUNCH:
@@ -555,9 +559,6 @@ public class HijackService extends AccessibilityService {
                     }
                 };
                 mainHandler.postAtTime(pendingPressLaunch, uptimeAt + HomePress.LAUNCH_DELAY_MS);
-                break;
-            case LAUNCH_NOW:
-                launchForPress(target);
                 break;
             case AWAIT_WINDOW:
                 if (verbose) Log.i(TAG, "Home press: launching when Amazon home comes up");

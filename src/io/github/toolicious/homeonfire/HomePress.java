@@ -22,7 +22,8 @@ package io.github.toolicious.homeonfire;
  *    up in front. After an alarm start that check waits until the target showed a window,
  *    and {@link AlarmLaunch} covers the time before that.
  *  - Fire OS 7 without the alarm start: the system holds the launch anyway, so it still
- *    starts when Amazon home comes up, or right away if Amazon home is already in front.
+ *    starts when Amazon home comes up. If Amazon home is already in front, no window
+ *    follows, and it starts after {@link #LAUNCH_DELAY_MS} as well.
  *  - A second press at most {@link #DOUBLE_MS} after the first, from message to message,
  *    is the double-press escape. The press after that counts as a single one again.
  *  - Our own GLOBAL_ACTION_HOME sends the same message; the first one after it is ours.
@@ -50,8 +51,6 @@ final class HomePress {
         NONE,
         /** Start the target {@link #LAUNCH_DELAY_MS} after the message. */
         LAUNCH,
-        /** Slow start, Amazon home already in front: start the target now, masked. */
-        LAUNCH_NOW,
         /** Slow start: start the target when Amazon home comes up, as before. */
         AWAIT_WINDOW,
         /** Double press: stay on Amazon home. */
@@ -89,7 +88,8 @@ final class HomePress {
     /**
      * From the message to our launch. On Fire OS 8, Amazon home was started at most 85 ms
      * after the message (34 presses on 2026-12-30), and a launch after its start lands on
-     * top of it.
+     * top of it. Android 9 holds a launch until then, and the start of Amazon home puts
+     * everything held so far below itself.
      */
     static final long LAUNCH_DELAY_MS = 100L;
     /** Longest gap between two messages that still makes a double press. */
@@ -173,7 +173,7 @@ final class HomePress {
      * @param held           a button is being learned, or the redirect is on hold
      * @param slowStart      Fire OS 7 holds a launch after Home, because the alarm start
      *                       is not available. The next two only matter then
-     * @param amazonHomeInFront the last window was Amazon home
+     * @param amazonHomeInFront Amazon home is in front, so it sends no window for this press
      * @param launchHeld     the system still holds our last launch
      */
     Outcome decide(Kind kind, boolean hijackOn, boolean hasTarget, boolean held,
@@ -193,8 +193,7 @@ final class HomePress {
         if (kind == Kind.DOUBLE) {
             return slowStart && launchHeld ? Outcome.HELD_BY_SYSTEM : Outcome.ESCAPE;
         }
-        if (!slowStart) return Outcome.LAUNCH;
-        if (amazonHomeInFront) return Outcome.LAUNCH_NOW;
+        if (!slowStart || amazonHomeInFront) return Outcome.LAUNCH;
         awaitingWindow = true;
         return Outcome.AWAIT_WINDOW;
     }
