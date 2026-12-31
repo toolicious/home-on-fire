@@ -97,8 +97,13 @@ final class KeyFilter {
             post();
         } else if (s == KeyFilterGate.Step.HELD) {
             Log.i(HijackService.TAG, "Key filter off held back until key " + gate.heldKey()
-                    + " is released (" + what + ")");
+                    + " is released" + forLog(what));
         }
+    }
+
+    /** The reason can name the app in front, so only verbose logging shows it. */
+    private String forLog(String what) {
+        return prefs.isVerboseLogging() ? " (" + what + ")" : "";
     }
 
     private void post() {
@@ -128,7 +133,7 @@ final class KeyFilter {
             Log.w(HijackService.TAG, "Key filter " + (want ? "on" : "off") + " failed", e);
         }
         applied = now;
-        Log.i(HijackService.TAG, "Key filter " + (want ? "on" : "off") + " (" + reason + ") in "
+        Log.i(HijackService.TAG, "Key filter " + (want ? "on" : "off") + forLog(reason) + " in "
                 + (SystemClock.uptimeMillis() - start) + " ms"
                 + (now != want ? ", but the system still reports it " + (now ? "on" : "off") : ""));
     }
