@@ -145,15 +145,15 @@ or a plain black screen.
 </p>
 
 **<ins>Fire OS 6</ins>: Supported, with limits**<br>
-Tested on Fire OS 6.7.1.1. It never starts the accessibility service of
-a sideloaded app, so a small background service does the work there.
-<kbd>⌂ Home</kbd> opens your launcher, a double press opens Amazon home,
-and your launcher starts after a boot.
+Tested on Fire OS 6.7.1.1. Home on Fire opens your launcher with
+<kbd>⌂ Home</kbd>, after a boot and after a longer standby. Press
+<kbd>⌂ Home</kbd> twice to get to Amazon home.
 
 Custom buttons, the <kbd>☰ Menu</kbd> long-press and the long-press
-escape need the accessibility service, so they don't work on Fire OS 6
-and the app hides them. The background service needs one ADB command,
-see [Installation](#installation).
+escape aren't available because Fire OS 6 doesn't start the
+accessibility service they need. <kbd>⌂ Home</kbd> uses a small
+background service instead. It needs one ADB command, see
+[Installation](#installation).
 
 **<ins>Fire OS 5</ins>: Untested**<br>
 The app uses the same background service there. Your launcher will
@@ -208,7 +208,7 @@ boot**. The rest needs the accessibility service.
 |---|---|
 | **Replace <kbd>⌂ Home</kbd> button** | Short-press in a third-party app opens your target instead of Amazon home. <kbd>↩ Back</kbd> or <kbd>◉ OK</kbd> on the focused Home icon returns to target. |
 | **Escape to Amazon home** | Long-press <kbd>⌂ Home</kbd> or press it twice within a second to reach the real Amazon home. Each can be turned off separately. |
-| **Launch on boot** | Optionally launches the target app right after device boot and on wake from standby, so the device shows your launcher instead of Amazon home in both cases. An app you've already opened by then stays open. |
+| **Launch on boot** | Opens your launcher instead of Amazon home after a boot or standby. If another app is already open, it stays open. |
 | **<kbd>☰ Menu</kbd> long-press shortcut** | Hold the <kbd>☰ Menu</kbd> button for half a second from inside the target or any Amazon screen. Opens our config screen. |
 | **Fix volume or sound problems** | Opt-in, off by default, on the diagnostic log screen (the button next to **Verbose logging** opens it). Try it if the volume only changes by one step when you hold the button, or if an app loses its sound while Home on Fire is on. Home on Fire then reads the remote only in your launcher and on Amazon's own screens. In other apps, mapped key-code buttons stop working, and the <kbd>☰ Menu</kbd> long-press no longer opens the config screen from Amazon apps like Prime Video. On TVs, the Input button may open your launcher instead of the input list. <kbd>⌂ Home</kbd> and mapped app buttons keep working. |
 | **Use the old Home method** | Opt-in, off by default, on the diagnostic log screen as well. Try it if <kbd>⌂ Home</kbd> opens your launcher at the wrong moment or stops working. Home on Fire then waits for the Amazon home screen before it opens your launcher, like it did in 1.5.2. <kbd>⌂ Home</kbd> reacts slower that way, and on Fire OS 7 it can take up to 5 seconds again. |
