@@ -623,11 +623,13 @@ public class HijackService extends AccessibilityService {
      * About a second after our launch for a press: if Amazon home ended up in front after
      * all, start the target once more. Asks for the active window only when the window
      * events leave it open, because a node query holds up the remote while we filter keys.
+     * After a key it only corrects the tracked window.
      */
     private void recheckAfterPress() {
         long now = System.currentTimeMillis();
-        if (!homePress.takeRecheck(now)) {
-            // Moved by a late window, or no longer wanted.
+        boolean mayStart = homePress.takeRecheck(now);
+        if (homePress.recheckArmed()) {
+            // Moved by a late window.
             scheduleRecheck();
             return;
         }
@@ -638,8 +640,10 @@ public class HijackService extends AccessibilityService {
         String target = prefs.getTargetPackage();
         if (target == null || target.isEmpty()) return;
         if (target.equals(currentForegroundPkg) && !onAmazonHomeActivity) return;
+        if (!mayStart && !isAmazonHomeTracked()) return;
         String front = currentForegroundPackage();
-        if (!isAmazonHomePackage(front)) {
+        correctFront(front);
+        if (!mayStart || !isAmazonHomePackage(front)) {
             if (prefs.isVerboseLogging()) {
                 Log.i(TAG, "Home press check: " + front + " in front, nothing to do");
             }
@@ -681,7 +685,9 @@ public class HijackService extends AccessibilityService {
                         || now < bypassUntil || now < holdUntil || !prefs.isHijackEnabled()) {
                     return;
                 }
-                if (!isAmazonHomePackage(currentForegroundPackage())) return;
+                String front = currentForegroundPackage();
+                correctFront(front);
+                if (!isAmazonHomePackage(front)) return;
                 launchTarget(app, "Amazon home came up without a Home press right after"
                         + " our launch and stayed", true, Start.AGAIN);
             }
@@ -804,6 +810,7 @@ public class HijackService extends AccessibilityService {
      */
     private boolean noticeAlarmLaunch(String front) {
         if (!alarmLaunchPkg.equals(front)) return false;
+        correctFront(front);
         alarmLaunch.onWindow();
         if (front.equals(prefs.getTargetPackage())) homePress.onTargetShown();
         timedPkg = null;
@@ -1895,6 +1902,7 @@ public class HijackService extends AccessibilityService {
             // window of that launch (#11) or Amazon home covering it.
             if (sinceLaunch < DoublePress.GUARD_MS && !(backSince || unseen)) {
                 String front = scan != null ? scan.pkg : currentForegroundPackage();
+                correctFront(front);
                 HomePress.Quiet quiet = HomePress.noMessageArrival(sinceLaunch, false,
                         lastLaunchedPkg != null && lastLaunchedPkg.equals(front));
                 if (quiet == HomePress.Quiet.LATE_EVENT) {
@@ -1948,6 +1956,7 @@ public class HijackService extends AccessibilityService {
         // last, not only the target.
         if (now - lastHijackAt < LATE_HOME_EVENT_WINDOW_MS && lastLaunchedPkg != null) {
             String front = scan != null ? scan.pkg : currentForegroundPackage();
+            correctFront(front);
             if (lastLaunchedPkg.equals(front)) {
                 if (prefs.isVerboseLogging()) {
                     Log.i(TAG, "Auto-hijack skipped: " + lastLaunchedPkg
@@ -2464,8 +2473,11 @@ public class HijackService extends AccessibilityService {
         String target = prefs.getTargetPackage();
         if (target == null || target.isEmpty() || target.equals(getPackageName())) return false;
 
-        boolean amazonHome = onAmazonHomeActivity || isCurrentlyOnAmazonLauncher();
-        if (!(amazonHome && isHomeTabFocused())) return false;
+        // Asked live: the target can cover Amazon home while that is still the tracked window,
+        // and then this key belongs to the target.
+        String front = currentForegroundPackage();
+        correctFront(front);
+        if (!AMAZON_LAUNCHER.equals(front) || !isHomeTabFocused()) return false;
 
         // launchTarget arms lastHijackAt on success, so a TYPE_VIEW_FOCUSED
         // event firing right after this Back/OK (e.g. the Amazon launcher
@@ -2691,6 +2703,33 @@ public class HijackService extends AccessibilityService {
         } finally {
             root.recycle();
         }
+    }
+
+    /**
+     * Takes Amazon home back as the tracked window when a query found another app in front.
+     * Its window event can come after the one of the launcher that covers it, and then it
+     * stayed tracked (8 of 26 Home presses on a TV, 2026-12-30).
+     *
+     * @param front what {@link #currentForegroundPackage} returned
+     */
+    private void correctFront(String front) {
+        if (!isAmazonHomeTracked() || front == null || isAmazonHomePackage(front)
+                || isSystemDecorPkg(front)) {
+            return;
+        }
+        // Same state as if that app had sent its window event now. Its class is only known
+        // if it was the window before.
+        String cls = front.equals(previousForegroundPkg) ? previousForegroundCls : null;
+        previousForegroundPkg = currentForegroundPkg;
+        previousForegroundCls = currentForegroundCls;
+        currentForegroundPkg = front;
+        currentForegroundCls = cls;
+        onAmazonHomeActivity = false;
+    }
+
+    /** Whether the window events say that Amazon's launcher is in front. */
+    private boolean isAmazonHomeTracked() {
+        return onAmazonHomeActivity || isAmazonHomePackage(currentForegroundPkg);
     }
 
     /**
