@@ -737,8 +737,6 @@ public class HijackService extends AccessibilityService {
     /** The last start that went through it, and its app. */
     private final AlarmLaunch alarmLaunch = new AlarmLaunch();
     private String alarmLaunchPkg;
-    /** The last alarm did not fire. For the log screen. */
-    private boolean alarmFailed;
     /** When Fire OS last announced Home, for our own GLOBAL_ACTION_HOME as well. */
     private long homeMessageAt = 0L;
     /** When Amazon home last showed a window. */
@@ -746,9 +744,7 @@ public class HijackService extends AccessibilityService {
 
     private final Runnable alarmFireCheck = new Runnable() {
         @Override public void run() {
-            boolean fired = alarmStarter.wentOut();
-            alarmFailed = !fired;
-            if (alarmLaunch.onFireCheck(fired)) {
+            if (alarmLaunch.onFireCheck(alarmStarter.wentOut())) {
                 startDirectly("The alarm did not fire within " + AlarmLaunch.FIRE_MS + "ms");
             } else if (alarmLaunch.isOnItsWay(System.currentTimeMillis())) {
                 noticeAlarmLaunch(currentForegroundPackage());
@@ -778,13 +774,21 @@ public class HijackService extends AccessibilityService {
     /** Log screen: how long a launch after Home takes on Fire OS 7. */
     static String homeDelay(android.content.Context ctx, Prefs prefs) {
         if (prefs.isOldHomeMethod()) return "up to 5 s (old Home method)";
-        HijackService svc = sInstance;
-        if (svc != null && svc.alarmFailed) return "up to 5 s (alarm did not fire)";
-        if (prefs.isHijackEnabled() && AlarmStarter.firesAtOnce(ctx)) {
-            return "skipped by alarm start";
+        if (!prefs.isHijackEnabled() || !AlarmStarter.firesAtOnce(ctx)) {
+            return AccessibilityHelper.hasWriteSecureSettings(ctx)
+                    ? "up to 5 s" : "up to 5 s (no grant)";
         }
-        return AccessibilityHelper.hasWriteSecureSettings(ctx)
-                ? "up to 5 s" : "up to 5 s (no grant)";
+        HijackService svc = sInstance;
+        switch (svc != null ? svc.alarmLaunch.result() : AlarmLaunch.Result.NONE) {
+            case WORKED:
+                return "skipped by alarm start";
+            case NOT_FIRED:
+                return "up to 5 s (alarm did not fire)";
+            case COVERED:
+                return "up to 5 s (Amazon home stayed in front)";
+            default:
+                return "alarm start ready, not used yet";
+        }
     }
 
     private void watchAlarmLaunch(String pkg, boolean mayRestart) {

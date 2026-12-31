@@ -42,10 +42,24 @@ final class AlarmLaunch {
 
     private static final long NEVER = Long.MIN_VALUE / 2;
 
+    /** How the last start through an alarm turned out. For the log screen. */
+    enum Result {
+        /** There was none yet. */
+        NONE,
+        /** The app came up. */
+        WORKED,
+        /** The alarm did not fire. */
+        NOT_FIRED,
+        /** The alarm fired, but Amazon home stayed in front. */
+        COVERED,
+    }
+
     private long startedAt = NEVER;
     private boolean direct;
     private boolean shown;
     private boolean mayRestart;
+    private boolean keySince;
+    private Result result = Result.NONE;
 
     /**
      * Whether a start has to go through an alarm.
@@ -72,6 +86,7 @@ final class AlarmLaunch {
         startedAt = now;
         direct = false;
         shown = false;
+        keySince = false;
         this.mayRestart = mayRestart;
     }
 
@@ -87,12 +102,14 @@ final class AlarmLaunch {
     boolean onWindow() {
         if (startedAt == NEVER || shown) return false;
         shown = true;
+        if (!direct) result = Result.WORKED;
         return true;
     }
 
     /** A key went down since the start: the user is doing something else. */
     void onKey() {
         mayRestart = false;
+        keySince = true;
     }
 
     /** Started through an alarm, and no window yet. */
@@ -118,12 +135,14 @@ final class AlarmLaunch {
         if (startedAt == NEVER || direct || fired) return false;
         direct = true;
         shown = false;
+        result = Result.NOT_FIRED;
         return true;
     }
 
     /** After {@link #LAST_CHECK_MS}. True: start the app directly. */
     boolean onLastCheck(boolean amazonHomeInFront) {
         if (startedAt == NEVER || direct || shown || !amazonHomeInFront) return false;
+        if (!keySince) result = Result.COVERED;
         if (!mayRestart) {
             // The user moved on, or this was the second start already.
             end();
@@ -131,5 +150,10 @@ final class AlarmLaunch {
         }
         direct = true;
         return true;
+    }
+
+    /** Of the last start that got that far. A key or a new press can cut one short. */
+    Result result() {
+        return result;
     }
 }

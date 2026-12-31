@@ -2,6 +2,8 @@
 // Copyright (C) 2026 toolicious
 package io.github.toolicious.homeonfire;
 
+import io.github.toolicious.homeonfire.AlarmLaunch.Result;
+
 /**
  * Plays alarm starts through {@link AlarmLaunch} with a made-up clock. build.ps1 runs it
  * after javac and stops on a failure.
@@ -36,6 +38,7 @@ public final class AlarmLaunchTest {
         coveredByAmazonHome();
         userMovesOn();
         nothingStarted();
+        resultForTheLogScreen();
         System.out.println("AlarmLaunchTest: " + (checks - failures) + "/" + checks + " passed");
         if (failures > 0) System.exit(1);
     }
@@ -137,5 +140,45 @@ public final class AlarmLaunchTest {
         AlarmLaunch l = new AlarmLaunch();
         check("idle", !l.isOnItsWay(T) && !l.isHeld(T) && !l.onWindow()
                 && !l.onFireCheck(false) && !l.onLastCheck(true));
+    }
+
+    private static void resultForTheLogScreen() {
+        check("result: nothing started", new AlarmLaunch().result() == Result.NONE);
+
+        AlarmLaunch l = started();
+        check("result: not clear yet", l.result() == Result.NONE);
+        l.onFireCheck(true);
+        check("result: an alarm alone says nothing", l.result() == Result.NONE);
+        l.onWindow();
+        check("result: worked", l.result() == Result.WORKED);
+        l.end();
+        l.begin(true, T + 20_000);
+        check("result: stays until the next one", l.result() == Result.WORKED);
+
+        l.onWindow();
+        l.onFireCheck(false);
+        check("result: an old window does not count", l.result() == Result.NOT_FIRED);
+        l.onWindow();
+        check("result: nor the direct start", l.result() == Result.NOT_FIRED);
+
+        l.begin(true, T + 40_000);
+        l.onFireCheck(true);
+        l.onLastCheck(true);
+        check("result: Amazon home stayed in front", l.result() == Result.COVERED);
+
+        AlarmLaunch second = new AlarmLaunch();
+        second.begin(false, T);
+        second.onFireCheck(true);
+        second.onLastCheck(true);
+        check("result: also on the second launch", second.result() == Result.COVERED);
+
+        AlarmLaunch key = started();
+        key.onFireCheck(true);
+        key.onKey();
+        key.onLastCheck(true);
+        check("result: a key explains Amazon home", key.result() == Result.NONE);
+        key.begin(true, T + 20_000);
+        key.onLastCheck(true);
+        check("result: the key counts for one start", key.result() == Result.COVERED);
     }
 }
