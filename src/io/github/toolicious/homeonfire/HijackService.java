@@ -1644,8 +1644,8 @@ public class HijackService extends AccessibilityService {
      *  - inside that grace window the arrival is the button's own screen closing: the app
      *    is launched again (masked on Fire OS 7, at most twice, not while a relaunch is
      *    still in flight)
-     *  - the launcher showing its Apps screen with a slot bound to the Apps button, and
-     *    no venezia window to have driven it: the slot runs from here
+     *  - the launcher showing its Apps screen up to 10 s after an Apps grid window, with a
+     *    slot bound to the Apps button that has not just run: the slot runs from here
      *  - the Home replacement being off, or no target, ends it here, unless the boot
      *    launch is still waiting for Amazon home to cover it
      *  - an Apps press rather than a Home press, by section marker or by the grid window
@@ -1717,10 +1717,10 @@ public class HijackService extends AccessibilityService {
         // information and must never cancel the grid window, which had all six right.
         //
         // An Apps reading does carry information, because nothing but an Apps press puts
-        // those tabs up, and it covers the press where no venezia window reached us at
-        // all. It still gets a time bound: the launcher keeps showing Apps long after the
-        // press (measured: 7.8 s later), and an unbounded reading would swallow a real
-        // Home press that lands on that leftover screen.
+        // those tabs up. It still gets a time bound: the launcher keeps showing Apps long
+        // after the press (measured: 7.8 s later), and an unbounded reading would swallow a
+        // real Home press that lands on that leftover screen. So without any venezia window
+        // in that time, an Apps press counts as Home.
         boolean appsSection = section == SECTION_APPS && sectionCounts;
         boolean appsHandover = appsSection || now - lastAppsGridAt < APPS_HANDOVER_MS;
         if (verbose) {
@@ -1788,12 +1788,11 @@ public class HijackService extends AccessibilityService {
             }
         }
 
-        // An Apps press with a slot bound to it, where no venezia window ever reached us.
-        // The grid does not always announce one (measured 2026-09-15: one of six presses
-        // produced no venezia event at all), and then this Amazon home is the only trace
-        // of the press. The section says it was Apps, so run the slot from here instead of
-        // letting the press fall through to the Home redirect. Belongs to the mapping, not
-        // to the Home replacement, so it runs with the replacement switched off too.
+        // An Apps press with a slot bound to it that sent no venezia window (measured
+        // 2026-09-15: one of six), a few seconds after one that did. The section says it was
+        // Apps, so run the slot from here instead of letting the press fall through to the
+        // Home redirect. Belongs to the mapping, not to the Home replacement, so it runs
+        // with the replacement switched off too.
         if (appsSection && pendingButtonApp == null && now >= bypassUntil
                 && now - lastWindowLaunchAt >= BUTTON_LAUNCH_GRACE_MS
                 && prefs.isLaunchKeyEnabled() && dispatchAppsSlot()) {
@@ -3095,7 +3094,7 @@ public class HijackService extends AccessibilityService {
 
     /**
      * Runs whatever slot is bound to the Apps button, standing in for the window handler
-     * when venezia never announced a window. Returns true when a slot took the press.
+     * when venezia sent no window for the press. Returns true when a slot took the press.
      *
      * A slot set to "go to Amazon home" needs no action, because venezia has already put
      * us there; reporting it as taken is what keeps the Home redirect off it.
