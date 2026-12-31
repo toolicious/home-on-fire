@@ -564,6 +564,8 @@ public class HijackService extends AccessibilityService {
                 if (verbose) Log.i(TAG, "Home press: launching when Amazon home comes up");
                 break;
             case ESCAPE:
+                // Any key ends the press, and Amazon home can report its window after that.
+                bypassUntil = System.currentTimeMillis() + LONGPRESS_REDIRECT_BYPASS_MS;
                 visit.begin(null, "double-press escape", System.currentTimeMillis());
                 Log.i(TAG, "Home press" + second + ": staying on Amazon home (double-press escape)");
                 break;
@@ -656,12 +658,14 @@ public class HijackService extends AccessibilityService {
         }
     }
 
-    /** Drops a press launch that has not gone out yet, and the check after one. */
+    /** Drops a press launch that has not gone out yet, and the checks after a launch. */
     private void cancelPressLaunch() {
         if (mainHandler == null) return;
         if (pendingPressLaunch != null) mainHandler.removeCallbacks(pendingPressLaunch);
         pendingPressLaunch = null;
         mainHandler.removeCallbacks(pressRecheck);
+        if (pendingVerify != null) mainHandler.removeCallbacks(pendingVerify);
+        pendingVerify = null;
     }
 
     /**
