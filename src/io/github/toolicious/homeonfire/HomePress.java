@@ -76,13 +76,13 @@ final class HomePress {
         NO_MESSAGE,
     }
 
-    /** What to do with an Amazon home window without a message, right after our launch. */
+    /** What to do with an Amazon home window without a message, soon after our launch. */
     enum Quiet {
         /** Decide as for any other window. */
         CONTINUE,
-        /** A late window of our own launch, which already owns the screen (#11). */
+        /** A late window while an app has the screen (#11). Start nothing. */
         LATE_EVENT,
-        /** Check again after {@link #VERIFY_MS}, and start the target once if needed. */
+        /** Check again after {@link #VERIFY_MS}, and start something then if needed. */
         VERIFY,
     }
 
@@ -289,9 +289,18 @@ final class HomePress {
      * An Amazon home window without a message, {@code sinceLaunch} ms after one of our
      * launches. Inside the first second and without a Back it used to count as the second
      * press of a double press; with messages it never does.
+     *
+     * @param maybeBack  Back was the last key since that launch, or we missed keys
+     * @param keySince   any key came since that launch
+     * @param appInFront the query names an app, whether we launched it or the user opened it
      */
-    static Quiet noMessageArrival(long sinceLaunch, boolean maybeBack, boolean launchedInFront) {
-        if (sinceLaunch >= DoublePress.GUARD_MS || maybeBack) return Quiet.CONTINUE;
-        return launchedInFront ? Quiet.LATE_EVENT : Quiet.VERIFY;
+    static Quiet noMessageArrival(long sinceLaunch, boolean maybeBack, boolean keySince,
+                                  boolean appInFront) {
+        if (appInFront) {
+            // It stays. But the query can still name an app that just closed, so check again.
+            // Not after OK in the target: Amazon home then leads to Settings (#12).
+            return keySince && !maybeBack ? Quiet.LATE_EVENT : Quiet.VERIFY;
+        }
+        return sinceLaunch >= DoublePress.GUARD_MS || maybeBack ? Quiet.CONTINUE : Quiet.VERIFY;
     }
 }

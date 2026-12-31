@@ -101,6 +101,7 @@ public final class HomePressTest {
         appsButtonRightAfterHome();
         ownMessageAfterEscape();
         launcherClosedWithoutMessage();
+        lateWindowOverAnApp();
         learnModeAndReplaceHomeOff();
         neverAMessage();
         fireOs7();
@@ -278,13 +279,25 @@ public final class HomePressTest {
     /** 14:08:21: the launcher closed for its update, Amazon home 0.4 s after our launch. */
     private static void launcherClosedWithoutMessage() {
         check("closed: target not in front, look again",
-                HomePress.noMessageArrival(400, false, false) == Quiet.VERIFY);
-        check("closed: target in front, late window",
-                HomePress.noMessageArrival(400, false, true) == Quiet.LATE_EVENT);
+                HomePress.noMessageArrival(400, false, false, false) == Quiet.VERIFY);
+        check("closed: target still named, look again",
+                HomePress.noMessageArrival(400, false, false, true) == Quiet.VERIFY);
         check("closed: Back since our launch, as before",
-                HomePress.noMessageArrival(400, true, false) == Quiet.CONTINUE);
+                HomePress.noMessageArrival(400, true, true, false) == Quiet.CONTINUE);
         check("closed: after a second, as before",
-                HomePress.noMessageArrival(1_200, false, false) == Quiet.CONTINUE);
+                HomePress.noMessageArrival(1_200, false, false, false) == Quiet.CONTINUE);
+    }
+
+    /** The late window of a Home press, with the user in an app already. */
+    private static void lateWindowOverAnApp() {
+        for (long since : new long[] {400, 1_800, 4_900}) {
+            check("late window: app opened with OK stays, " + since + " ms",
+                    HomePress.noMessageArrival(since, false, true, true) == Quiet.LATE_EVENT);
+            check("late window: Back and the app still named, look again, " + since + " ms",
+                    HomePress.noMessageArrival(since, true, true, true) == Quiet.VERIFY);
+            check("late window: Back and Amazon home in front, launch, " + since + " ms",
+                    HomePress.noMessageArrival(since, true, true, false) == Quiet.CONTINUE);
+        }
     }
 
     private static void learnModeAndReplaceHomeOff() {

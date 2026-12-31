@@ -669,17 +669,16 @@ public class HijackService extends AccessibilityService {
     }
 
     /**
-     * Amazon home came up without a Home message less than a second after our launch, and
-     * the app we launched is not in front. Either it is still coming up, or Amazon home
-     * covered it (the launcher closed for its update, 2026-12-30 14:08:21). Looks again
-     * after {@link HomePress#VERIFY_MS} and starts it once more if Amazon home stayed.
+     * Amazon home sent a window without a Home message soon after our launch. An app that is
+     * in front, or still coming up, stays there. But Amazon home can also have covered it (the
+     * launcher closed for its update, 2026-12-30 14:08:21), or it came up after Back and the
+     * query lags behind. Looks again after {@link HomePress#VERIFY_MS} and starts {@code app}
+     * if Amazon home is in front then.
      */
-    private void scheduleVerify(long sinceLaunch) {
-        if (mainHandler == null || verifiedLaunchAt == lastHijackAt) return;
-        verifiedLaunchAt = lastHijackAt;
+    private void scheduleVerify(final String app, String front, long sinceLaunch) {
+        if (mainHandler == null) return;
         final long launchAt = lastHijackAt;
         final long keyAt = lastKeyTime;
-        final String app = lastLaunchedPkg;
         if (pendingVerify != null) mainHandler.removeCallbacks(pendingVerify);
         pendingVerify = new Runnable() {
             @Override public void run() {
@@ -692,14 +691,15 @@ public class HijackService extends AccessibilityService {
                 String front = currentForegroundPackage();
                 correctFront(front);
                 if (!isAmazonHomePackage(front)) return;
-                launchTarget(app, "Amazon home came up without a Home press right after"
+                launchTarget(app, "Amazon home came up without a Home press soon after"
                         + " our launch and stayed", true, Start.AGAIN);
             }
         };
         mainHandler.postDelayed(pendingVerify, HomePress.VERIFY_MS);
         if (prefs.isVerboseLogging()) {
             Log.i(TAG, "Amazon home without a Home message " + sinceLaunch
-                    + "ms after our launch, looking again in " + HomePress.VERIFY_MS + "ms");
+                    + "ms after our launch, " + front + " in front, looking again in "
+                    + HomePress.VERIFY_MS + "ms");
         }
     }
 
@@ -1636,7 +1636,8 @@ public class HijackService extends AccessibilityService {
      *    press; absence of a Back key, or of any key past the first second, implies
      *    the user pressed Home twice). With the escape on, this starts a visit
      *  - a late repeat event of our last launch, once the app we started (target or
-     *    a mapped button's app) already owns the active window
+     *    a mapped button's app) already owns the active window. With Home messages any app
+     *    counts, and a second look follows
      */
     private void handleAmazonHomeArrival() {
         String prev = previousForegroundPkg;
@@ -1902,22 +1903,26 @@ public class HijackService extends AccessibilityService {
         boolean unseen = keyFilter.keysUnseenSince(lastHijackAt);
         if (role == HomePress.Arrival.NO_MESSAGE) {
             // Fire OS announces Home presses here, and none came for this window, so it is
-            // never the second press of a double press. Right after our launch it is a late
-            // window of that launch (#11) or Amazon home covering it.
-            if (sinceLaunch < DoublePress.GUARD_MS && !(backSince || unseen)) {
+            // never the second press of a double press. Soon after our launch it can be late,
+            // with the user in the target or in another app already (#11), or Amazon home
+            // covers what we launched.
+            if (sinceLaunch < LATE_HOME_EVENT_WINDOW_MS) {
                 String front = scan != null ? scan.pkg : currentForegroundPackage();
                 correctFront(front);
-                HomePress.Quiet quiet = HomePress.noMessageArrival(sinceLaunch, false,
-                        lastLaunchedPkg != null && lastLaunchedPkg.equals(front));
+                boolean appInFront = isAppInFront(front);
+                HomePress.Quiet quiet = HomePress.noMessageArrival(sinceLaunch,
+                        backSince || unseen, keySince, appInFront);
                 if (quiet == HomePress.Quiet.LATE_EVENT) {
                     if (prefs.isVerboseLogging()) {
-                        Log.i(TAG, "Auto-hijack skipped: no Home message, " + lastLaunchedPkg
-                                + " is already in front " + sinceLaunch + "ms after our launch");
+                        Log.i(TAG, "Auto-hijack skipped: no Home message, " + front
+                                + " is in front " + sinceLaunch + "ms after our launch");
                     }
                     return;
                 }
                 if (quiet == HomePress.Quiet.VERIFY) {
-                    scheduleVerify(sinceLaunch);
+                    if (!appInFront && verifiedLaunchAt == lastHijackAt) return;
+                    verifiedLaunchAt = lastHijackAt;
+                    scheduleVerify(appInFront ? target : lastLaunchedPkg, front, sinceLaunch);
                     return;
                 }
             }
@@ -1958,7 +1963,9 @@ public class HijackService extends AccessibilityService {
         // the bound app once, and a last Amazon home event came 4.0 s after that relaunch,
         // with the bound app already in front. So compare against whatever we launched
         // last, not only the target.
-        if (now - lastHijackAt < LATE_HOME_EVENT_WINDOW_MS && lastLaunchedPkg != null) {
+        // With Home messages that is decided above.
+        if (role != HomePress.Arrival.NO_MESSAGE
+                && now - lastHijackAt < LATE_HOME_EVENT_WINDOW_MS && lastLaunchedPkg != null) {
             String front = scan != null ? scan.pkg : currentForegroundPackage();
             correctFront(front);
             if (lastLaunchedPkg.equals(front)) {
@@ -2717,10 +2724,7 @@ public class HijackService extends AccessibilityService {
      * @param front what {@link #currentForegroundPackage} returned
      */
     private void correctFront(String front) {
-        if (!isAmazonHomeTracked() || front == null || isAmazonHomePackage(front)
-                || isSystemDecorPkg(front)) {
-            return;
-        }
+        if (!isAmazonHomeTracked() || !isAppInFront(front)) return;
         // Same state as if that app had sent its window event now. Its class is only known
         // if it was the window before.
         String cls = front.equals(previousForegroundPkg) ? previousForegroundCls : null;
@@ -2729,6 +2733,11 @@ public class HijackService extends AccessibilityService {
         currentForegroundPkg = front;
         currentForegroundCls = cls;
         onAmazonHomeActivity = false;
+    }
+
+    /** Whether a query found something other than Amazon's launcher in front. */
+    private boolean isAppInFront(String front) {
+        return front != null && !isAmazonHomePackage(front) && !isSystemDecorPkg(front);
     }
 
     /** Whether the window events say that Amazon's launcher is in front. */
