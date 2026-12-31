@@ -55,7 +55,7 @@ final class HomePress {
         AWAIT_WINDOW,
         /** Double press: stay on Amazon home. */
         ESCAPE,
-        /** Slow start, double press while the system still holds our launch: leave it. */
+        /** The same while the system held our launch. This press put it below Amazon home. */
         HELD_BY_SYSTEM,
         /** Replace Home is off or no target is set. */
         OFF,

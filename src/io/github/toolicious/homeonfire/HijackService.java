@@ -543,8 +543,8 @@ public class HijackService extends AccessibilityService {
         boolean slowStart = isSlowStart();
         // A start that is still on its way belongs to an earlier press. This one decides anew.
         if (!slowStart) endAlarmLaunch();
-        // A panel or dialog of Amazon home is no reason to wait for its window, and after a
-        // standby it can be in front without having sent one.
+        // With Amazon home already in front, no window follows. Its last one may lie behind a
+        // window of our loading screen or a panel, and after a standby it may not send any.
         boolean amazonHome = slowStart && (isAmazonHomeTracked()
                 || isAmazonHomePackage(currentForegroundPackage()));
         HomePress.Outcome outcome = homePress.decide(kind, prefs.isHijackEnabled(), hasTarget,
@@ -563,14 +563,15 @@ public class HijackService extends AccessibilityService {
             case AWAIT_WINDOW:
                 if (verbose) Log.i(TAG, "Home press: launching when Amazon home comes up");
                 break;
+            case HELD_BY_SYSTEM:
+                // Nothing comes up any more that the loading screen could wait for.
+                cancelMask();
+                // fall through
             case ESCAPE:
                 // Any key ends the press, and Amazon home can report its window after that.
                 bypassUntil = System.currentTimeMillis() + LONGPRESS_REDIRECT_BYPASS_MS;
                 visit.begin(null, "double-press escape", System.currentTimeMillis());
                 Log.i(TAG, "Home press" + second + ": staying on Amazon home (double-press escape)");
-                break;
-            case HELD_BY_SYSTEM:
-                Log.i(TAG, "Home press" + second + ": our launch is still held by Fire OS");
                 break;
             case OFF:
                 Log.i(TAG, "Home press: Replace Home is off or no target is set");
@@ -586,14 +587,6 @@ public class HijackService extends AccessibilityService {
     /** Starts the target for a press Fire OS announced. */
     private void launchForPress(String target) {
         if (target == null || !prefs.isHijackEnabled()) return;
-        // Slow start: the last launch is still held by the app-switch lock, and another one
-        // would only queue up behind it.
-        if (launchPending(target) && isSlowStart()) {
-            if (prefs.isVerboseLogging()) {
-                Log.i(TAG, "Home press: launch of " + target + " still pending");
-            }
-            return;
-        }
         if (!launchTarget(target, "Home press")) return;
         homeRedirectAt = lastHijackAt;
         if (alarmLaunch.isOnItsWay(lastHijackAt)) {
