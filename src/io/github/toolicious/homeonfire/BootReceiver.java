@@ -47,8 +47,9 @@ public class BootReceiver extends BroadcastReceiver {
             return;
         }
 
-        // Fire OS 6: HomeBootReceiver came first and started that service, which does the rest.
-        if (HomeService.isOn(ctx)) return;
+        // Fire OS 6: HomeService starts the launcher. With its switch off, "Launch on boot" is
+        // grayed out, and nothing starts.
+        if (HomeService.isUsed()) return;
 
         Prefs prefs = new Prefs(ctx);
         if (!prefs.getLaunchOnBoot()) return;
