@@ -724,11 +724,14 @@ public class HijackService extends AccessibilityService {
 
     /** {@link HomePress#takeRestart}, unless a key since our last launch explains Amazon home. */
     private boolean mayRestart(String app, long now) {
+        // BOOT_COMPLETED starts the target without this service.
+        long sinceLaunch = Math.min(now - lastHijackAt,
+                BootReceiver.BOOT.sinceBootLaunch(SystemClock.elapsedRealtime()));
         if (lastKeyTime > lastHijackAt || keyFilter.keysUnseenSince(lastHijackAt)
-                || homePress.takeRestart(app, now)) {
+                || homePress.takeRestart(app, sinceLaunch, launchPending(app), now)) {
             return true;
         }
-        Log.i(TAG, app + " closed again after a restart, staying on Amazon home");
+        Log.i(TAG, "Amazon home came back after restarting " + app + ", staying there");
         return false;
     }
 
@@ -952,6 +955,14 @@ public class HijackService extends AccessibilityService {
                 if (System.currentTimeMillis() < bypassUntil) return;
                 // A Home press right before starts the target by itself.
                 if (homePress.pressWithin(System.currentTimeMillis(), WAKE_PRESS_MS)) return;
+                // An Amazon home window since then already started it. While no Home message
+                // came, a second start would only use up one of HomePress.LEGACY_RESTARTS.
+                // That window was no Home press, so a press after it is not a double press.
+                if (!homePress.announces()
+                        && System.currentTimeMillis() - lastHijackAt < WAKE_LAUNCH_DELAY_MS) {
+                    homeRedirectAt = 0L;
+                    return;
+                }
                 if (isCurrentlyOnAmazonLauncher()) {
                     launchTarget(target, "Wake from standby, Amazon home foreground");
                 }
@@ -1318,6 +1329,8 @@ public class HijackService extends AccessibilityService {
                 && !pkgStr.equals(prefs.getTargetPackage())) {
             // Whatever Amazon home shows up next comes from that app, not from a Home press.
             homePress.onOtherApp();
+            // Without Home messages, the user can leave that app with a press nobody sees.
+            if (!homePress.announces() && isLeanbackLaunchable(pkgStr)) homePress.endLegacyRow();
             // An app opened right after a boot stays in front.
             if (BootReceiver.isBootStartPending() && isLeanbackLaunchable(pkgStr)) {
                 BootReceiver.BOOT.onAppOpened();
@@ -1671,6 +1684,7 @@ public class HijackService extends AccessibilityService {
      *  - a late repeat event of our last launch, once the app we started (target or
      *    a mapped button's app) already owns the active window. With Home messages any app
      *    counts, and a second look follows
+     *  - the target keeps closing by itself, see {@link HomePress#takeRestart}
      */
     private void handleAmazonHomeArrival() {
         String prev = previousForegroundPkg;
@@ -2005,7 +2019,7 @@ public class HijackService extends AccessibilityService {
                 return;
             }
         }
-        if (role == HomePress.Arrival.NO_MESSAGE && !mayRestart(target, now)) return;
+        if (!mayRestart(target, now)) return;
         // lastHijackAt is armed inside launchTarget on success.
         if (launchTarget(target, "Redirected Home (from " + prev + ")")) {
             homeRedirectAt = lastHijackAt;
@@ -2605,7 +2619,9 @@ public class HijackService extends AccessibilityService {
             // path (auto-hijack, Back/OK, focus inference, wake) so a
             // near-simultaneous WSE / focus event is suppressed and no
             // caller can forget to set it.
-            lastHijackAt = System.currentTimeMillis();
+            long now = System.currentTimeMillis();
+            if (now - lastHijackAt >= HomePress.LEGACY_ROW_MS) homePress.endLegacyRow();
+            lastHijackAt = now;
             lastLaunchedPkg = target;
             // BOOT_COMPLETED holds back once the service has started the target.
             if (asTarget) BootReceiver.BOOT.onTargetLaunched(SystemClock.elapsedRealtime());
@@ -3282,6 +3298,8 @@ public class HijackService extends AccessibilityService {
         }
         String target = prefs.getTargetPackage();
         if (target == null || target.isEmpty() || target.equals(getPackageName())) return;
+        // Amazon home also puts its focus there by itself after the target crashed.
+        if (!mayRestart(target, System.currentTimeMillis())) return;
         // lastHijackAt is armed inside launchTarget on success.
         if (launchTarget(target,
                 "Inferred Home press from focus event on Home tab (" + viewId + ")")) {

@@ -105,6 +105,7 @@ public final class HomePressTest {
         launcherClosedWithoutMessage();
         lateWindowOverAnApp();
         launcherKeepsClosing();
+        launcherKeepsClosingBeforeAMessage();
         learnModeAndReplaceHomeOff();
         neverAMessage();
         fireOs7();
@@ -306,20 +307,95 @@ public final class HomePressTest {
     /** A launcher that crashes right after each start. */
     private static void launcherKeepsClosing() {
         Tv tv = new Tv().announcing();
-        check("crash: one restart", tv.hp.takeRestart(TARGET, 140_000));
-        check("crash: not a second one", !tv.hp.takeRestart(TARGET, 141_500));
-        check("crash: nor a bit later", !tv.hp.takeRestart(TARGET, 160_000));
-        check("crash: again after 30 s", tv.hp.takeRestart(TARGET, 170_000));
+        check("crash: one restart", tv.hp.takeRestart(TARGET, 1_500, false, 140_000));
+        check("crash: not a second one", !tv.hp.takeRestart(TARGET, 1_500, false, 141_500));
+        check("crash: nor a bit later", !tv.hp.takeRestart(TARGET, 1_500, false, 160_000));
+        check("crash: again after 30 s", tv.hp.takeRestart(TARGET, 1_500, false, 170_000));
         tv.hp.onKey();
-        check("crash: again after a key", tv.hp.takeRestart(TARGET, 171_000));
+        check("crash: again after a key", tv.hp.takeRestart(TARGET, 1_500, false, 171_000));
         check("crash: a new press launches", tv.press(172_000) == Outcome.LAUNCH);
-        check("crash: again after a press", tv.hp.takeRestart(TARGET, 173_500));
+        check("crash: again after a press", tv.hp.takeRestart(TARGET, 1_500, false, 173_500));
 
         Tv button = new Tv().announcing();
         check("crash: app of a mapped button, one restart",
-                button.hp.takeRestart("org.xbmc.kodi", 180_000));
-        check("crash: then the launcher", button.hp.takeRestart(TARGET, 182_000));
-        check("crash: the launcher once as well", !button.hp.takeRestart(TARGET, 183_500));
+                button.hp.takeRestart("org.xbmc.kodi", 1_500, false, 180_000));
+        check("crash: then the launcher", button.hp.takeRestart(TARGET, 1_500, false, 182_000));
+        check("crash: the launcher once as well", !button.hp.takeRestart(TARGET, 1_500, false, 183_500));
+    }
+
+    /** The same before the first message, where Amazon home can also mean a Home press. */
+    private static void launcherKeepsClosingBeforeAMessage() {
+        // Started for a boot at 10.0 s, it closes 1.5 s after each start.
+        HomePress boot = new HomePress();
+        boot.endLegacyRow();
+        check("no message, crash: 1st restart", boot.takeRestart(TARGET, 1_500, false, 11_500));
+        check("no message, crash: 2nd restart", boot.takeRestart(TARGET, 1_500, false, 13_000));
+        check("no message, crash: 3rd restart", boot.takeRestart(TARGET, 1_500, false, 14_500));
+        check("no message, crash: not a 4th", !boot.takeRestart(TARGET, 1_500, false, 16_000));
+        check("no message, crash: nor 9.9 s after the start",
+                !boot.takeRestart(TARGET, 9_900, false, 24_400));
+        // BOOT_COMPLETED starts it 30 s later without the service, and it closes again.
+        check("no message, crash: nor after BOOT_COMPLETED",
+                !boot.takeRestart(TARGET, 1_500, false, 47_000));
+        check("no message, crash: another app may start",
+                boot.takeRestart("org.xbmc.kodi", 1_500, false, 48_000));
+
+        HomePress later = exhausted();
+        check("no message: 10 s after the start it is a press",
+                later.takeRestart(TARGET, 10_000, false, 26_000));
+        // HijackService starts it, and that start begins a new row.
+        later.endLegacyRow();
+        check("no message: three more after that", later.takeRestart(TARGET, 3_000, false, 29_000)
+                && later.takeRestart(TARGET, 3_000, false, 32_000)
+                && later.takeRestart(TARGET, 3_000, false, 35_000));
+
+        HomePress key = exhausted();
+        key.onKey();
+        check("no message: again after a key", key.takeRestart(TARGET, 3_000, false, 19_000));
+
+        HomePress app = exhausted();
+        app.endLegacyRow();
+        check("no message: again after another app", app.takeRestart(TARGET, 3_000, false, 19_000));
+
+        // Home three times, 3 s apart, no other key: the launcher comes each time.
+        HomePress presses = new HomePress();
+        check("no message: 1st press", presses.takeRestart(TARGET, 3_600_000, false, 100_000));
+        check("no message: 2nd press", presses.takeRestart(TARGET, 3_000, false, 103_000));
+        check("no message: 3rd press", presses.takeRestart(TARGET, 3_000, false, 106_000));
+
+        // Fire OS 7 holds the start for 5 s. A repeated window of the press starts it once
+        // more, and that must not use up the presses after it.
+        HomePress held = new HomePress();
+        boolean ok = true;
+        for (long t = 200_000; t < 224_000; t += 8_000) {
+            ok &= held.takeRestart(TARGET, t == 200_000 ? 3_600_000 : 7_000, false, t);
+            ok &= held.takeRestart(TARGET, 1_500, true, t + 1_500);
+        }
+        check("no message, held start: three presses 8 s apart", ok);
+        HomePress blank = new HomePress();
+        int starts = 0;
+        for (int i = 0; i < 10; i++) {
+            if (blank.takeRestart(TARGET, 1_500, true, 300_000 + i * 1_500)) starts++;
+        }
+        check("no message, held start: closes without a window", starts == 4);
+
+        // The first message ends all that: one restart, whatever came before.
+        Tv tv = new Tv();
+        check("message: launches", tv.press(400_000) == Outcome.LAUNCH);
+        check("message: one restart", tv.hp.takeRestart(TARGET, 1_500, false, 401_600));
+        tv.hp.endLegacyRow();
+        check("message: not a second one", !tv.hp.takeRestart(TARGET, 1_500, false, 403_100));
+        check("message: nor 10 s after the start",
+                !tv.hp.takeRestart(TARGET, 10_000, false, 411_600));
+        check("message: nor for a held start", !tv.hp.takeRestart(TARGET, 1_500, true, 413_100));
+    }
+
+    /** Without a message: three restarts used up, the last start at 14.5 s. */
+    private static HomePress exhausted() {
+        HomePress hp = new HomePress();
+        for (long t = 11_500; t <= 14_500; t += 1_500) hp.takeRestart(TARGET, 1_500, false, t);
+        check("no message: used up", !hp.takeRestart(TARGET, 1_500, false, 16_000));
+        return hp;
     }
 
     private static void learnModeAndReplaceHomeOff() {

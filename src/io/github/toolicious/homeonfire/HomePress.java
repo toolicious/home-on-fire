@@ -14,7 +14,8 @@ package io.github.toolicious.homeonfire;
  * happens without one (Back, the Apps button, Settings, an input picked).
  *
  * Without any message since the service started, everything stays as before
- * ({@link Arrival#LEGACY}). Once one came, a press is decided here from the message:
+ * ({@link Arrival#LEGACY}), except for the limit in {@link #takeRestart}. Once one came, a
+ * press is decided here from the message:
  *  - Fire OS 8, and Fire OS 7 with the alarm start ({@link AlarmStarter}): the target
  *    starts {@link #LAUNCH_DELAY_MS} after the message, without waiting for Amazon home.
  *    The Amazon home windows of that press then start nothing. One check
@@ -113,6 +114,9 @@ final class HomePress {
     static final long APPS_LATE_MS = 300L;
     /** See {@link #takeRestart}. */
     static final long RESTART_MS = 30_000L;
+    /** The same while no message came: this many, each this soon after our last launch. */
+    static final int LEGACY_RESTARTS = 3;
+    static final long LEGACY_ROW_MS = 10_000L;
 
     /** Not 0: the clock of a test can start there. */
     private static final long NEVER = Long.MIN_VALUE / 2;
@@ -132,9 +136,12 @@ final class HomePress {
     /** It went out through an alarm, and the target has not shown a window since. */
     private boolean targetLoading;
     private long recheckAt = NEVER;
-    /** The last start that no press and no key asked for, and its app. */
+    /** The last start that no press and no key asked for, its app, and how many in a row. */
     private long restartAt = NEVER;
     private String restartApp;
+    private int restarts;
+    /** The last of them went out while Fire OS 7 held our launch. */
+    private boolean heldRestart;
 
     /** Whether a real press came since the service started. */
     boolean announces() {
@@ -186,7 +193,7 @@ final class HomePress {
         relaunched = false;
         targetLoading = false;
         recheckAt = NEVER;
-        restartAt = NEVER;
+        restarts = 0;
         if (held) return Outcome.LEFT_ALONE;
         if (!hijackOn || !hasTarget) return Outcome.OFF;
         owns = true;
@@ -269,16 +276,33 @@ final class HomePress {
     /** A key went down: whatever Amazon home shows up next comes from that, not the press. */
     void onKey() {
         owns = false;
-        restartAt = NEVER;
+        restarts = 0;
     }
 
     /**
      * Amazon home is in front without a press or a key since our last launch, so the app we
      * launched closed by itself. Whether {@code app} may start now: only once in a row,
      * because a launcher that crashes right away would keep starting forever.
+     *
+     * While no message came, it can also be a Home press. So {@link #LEGACY_RESTARTS} in a
+     * row are allowed then. From {@link #LEGACY_ROW_MS} after our last launch on, it always
+     * counts as a press.
+     *
+     * @param held Fire OS 7 may still hold that launch, and a second press puts it below
+     *             Amazon home. Without messages, the first start for that is not counted
      */
-    boolean takeRestart(String app, long now) {
-        if (now - restartAt < RESTART_MS && app.equals(restartApp)) return false;
+    boolean takeRestart(String app, long sinceLaunch, boolean held, long now) {
+        if (announces) {
+            if (now - restartAt >= RESTART_MS) restarts = 0;
+        } else {
+            if (sinceLaunch >= LEGACY_ROW_MS) return true;
+            boolean free = held && !heldRestart;
+            heldRestart = held;
+            if (free) return true;
+        }
+        if (!app.equals(restartApp)) restarts = 0;
+        if (restarts >= (announces ? 1 : LEGACY_RESTARTS)) return false;
+        restarts++;
         restartAt = now;
         restartApp = app;
         return true;
@@ -287,6 +311,11 @@ final class HomePress {
     /** An app other than the target and Amazon home came to the front. */
     void onOtherApp() {
         owns = false;
+    }
+
+    /** While no message came: restarts from here on are not in a row with earlier ones. */
+    void endLegacyRow() {
+        if (!announces) restarts = 0;
     }
 
     /**

@@ -26,6 +26,7 @@ public final class BootStartTest {
     /** A boot whose service connected at {@code at}, with launch on boot and a target. */
     private static BootStart connected(long at) {
         BootStart b = new BootStart();
+        check("connect at " + at + ": no start yet", b.sinceBootLaunch(at) > 3_600_000L);
         check("connect at " + at + ": takes the start", b.onServiceConnected(true, true, false, at));
         return b;
     }
@@ -57,6 +58,7 @@ public final class BootStartTest {
                 b.onFrontCheck(true, false, false, 22_000) == Front.LAUNCH);
         b.onBootLaunched(22_000);
         b.onTargetLaunched(22_000);
+        check("in front: 1.5 s since that start", b.sinceBootLaunch(23_500) == 1_500);
         check("in front: no more checks", b.onFrontCheck(true, false, false, 23_000) == Front.STOP);
         check("in front: late window of the start", b.takeAmazonHome(false, 22_400) == Stage.NONE);
         check("in front: Amazon home covers it 10 s later",

@@ -109,6 +109,11 @@ final class BootStart {
         arm(Stage.RECOVER, now + RECOVERY_MS);
     }
 
+    /** ms since the last start for the boot, or a very large number without one. */
+    long sinceBootLaunch(long now) {
+        return now - launchAt;
+    }
+
     /** The service started the target, for whatever reason. */
     void onTargetLaunched(long now) {
         targetLaunchedAt = now;
