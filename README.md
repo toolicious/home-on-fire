@@ -29,7 +29,7 @@ on current Fire OS 8.x (as of May 2026), and on Fire OS 6 and 7
 >
 > After a Home press, Fire OS 7 holds back every app for up to 5 seconds (an "app-switch lock"). Home on Fire now has Android's alarm service start your launcher, and the lock doesn't apply to it. If that doesn't work on your device, your launcher still comes up after those 5 seconds, and a loading animation (or a plain black screen, your choice) covers the wait. Fire OS 8 has no such lock.
 >
-> We don't have a Fire OS 7 device. Please tell us in [issue #18](https://github.com/toolicious/home-on-fire/issues/18) if it works on yours. The **Home delay** line on the diagnostic log screen shows `skipped by alarm start` if it does.
+> We don't have a Fire OS 7 device. Please tell us in [issue #18](https://github.com/toolicious/home-on-fire/issues/18) if it works on yours. Press <kbd>⌂ Home</kbd> once, then look at the **Home delay** line on the diagnostic log screen. It shows `skipped by alarm start` if it works, and `up to 5 s` if it doesn't.
 >
 > If Home stays slow, you can map a spare remote button to your launcher (in the app, under **Map custom buttons**). A color, number or media key never goes through Home, so nothing holds it back.
 
@@ -212,7 +212,7 @@ boot**. The rest needs the accessibility service.
 | **<kbd>☰ Menu</kbd> long-press shortcut** | Hold the <kbd>☰ Menu</kbd> button for half a second from inside the target or any Amazon screen. Opens our config screen. |
 | **Fix volume or sound problems** | Opt-in, off by default, on the diagnostic log screen (the button next to **Verbose logging** opens it). Try it if the volume only changes by one step when you hold the button, or if an app loses its sound while Home on Fire is on. Home on Fire then reads the remote only in your launcher and on Amazon's own screens. In other apps, mapped key-code buttons stop working, and the <kbd>☰ Menu</kbd> long-press no longer opens the config screen from Amazon apps like Prime Video. On TVs, the Input button may open your launcher instead of the input list. <kbd>⌂ Home</kbd> and mapped app buttons keep working. |
 | **Use the old Home method** | Opt-in, off by default, on the diagnostic log screen as well. Try it if <kbd>⌂ Home</kbd> opens your launcher at the wrong moment or stops working. Home on Fire then waits for the Amazon home screen before it opens your launcher, like it did in 1.5.2. <kbd>⌂ Home</kbd> reacts slower that way, and on Fire OS 7 it can take up to 5 seconds again. |
-| **Map custom buttons** | Opt-in, off by default. Bind spare buttons: one to your launcher, one to Amazon home, and up to six **Custom** ones to any app. Key-code buttons (color, number, channel, media) are instant and reliable. App-opening buttons (<kbd>⊞ Apps</kbd>, Live TV, Netflix) are detected by what they open, so they flash briefly and a fast press or slow device can miss. <kbd>⊞ Apps</kbd> is also recognized by the menu entries on the Amazon screen, so it holds up even when its own window never appears. A button that only opens Amazon home (some Fire OS 8 Live TV buttons) can't be mapped, and the app says so. |
+| **Map custom buttons** | Opt-in, off by default. Bind spare buttons: one to your launcher, one to Amazon home, and up to 20 **Custom** ones to any app. Key-code buttons (color, number, channel, media) are instant and reliable. App-opening buttons (<kbd>⊞ Apps</kbd>, Live TV, Netflix) are detected by what they open, so they flash briefly and a fast press or slow device can miss. A button that only opens Amazon home (some Fire OS 8 Live TV buttons) can't be mapped, and the app says so. |
 
 ---
 
@@ -279,6 +279,9 @@ curl -L -o home-on-fire.apk \
   https://github.com/toolicious/home-on-fire/releases/latest/download/home-on-fire.apk
 ```
 
+> [!NOTE]
+> This downloads 1.5.2, which doesn't work on Fire OS 6. For the beta, use this link instead: <https://github.com/toolicious/home-on-fire/releases/download/v1.5.2-dev02/home-on-fire.apk>
+
 Then install:
 
 ```
@@ -300,7 +303,7 @@ install apps from unknown sources. You still need ADB for step 5.
 The command depends on your Fire OS version. You'll find it under
 **Settings → My Fire TV → About**.
 
-Fire OS 7 and 8:
+Fire OS 7, 8 and 14:
 
 ```
 adb shell pm grant io.github.toolicious.homeonfire android.permission.WRITE_SECURE_SETTINGS
@@ -315,7 +318,7 @@ adb shell appops set io.github.toolicious.homeonfire SYSTEM_ALERT_WINDOW allow
 You only run it once. The permission survives reboots and updates.
 
 > [!TIP]
-> Typing into a shell prompt on the Fire TV itself? Phone apps that connect to the Fire TV (not Termux) and the shell window of PC tools like ADBLink put you inside the device's own shell. There is no `adb` command there. Run just the inner part, without the `adb shell` prefix. On Fire OS 7 and 8 that's `pm grant io.github.toolicious.homeonfire android.permission.WRITE_SECURE_SETTINGS`
+> Typing into a shell prompt on the Fire TV itself? Phone apps that connect to the Fire TV (not Termux) and the shell window of PC tools like ADBLink put you inside the device's own shell. There is no `adb` command there. Run just the inner part, without the `adb shell` prefix. On Fire OS 7, 8 and 14 that's `pm grant io.github.toolicious.homeonfire android.permission.WRITE_SECURE_SETTINGS`
 
 ### 6. Set up the app
 
@@ -343,6 +346,8 @@ Steps 3 to 6 for re-runs or copy-paste:
 # Download the APK (skip if you already have it on disk)
 curl -L -o home-on-fire.apk \
   https://github.com/toolicious/home-on-fire/releases/latest/download/home-on-fire.apk
+# That is 1.5.2. For the beta (needed on Fire OS 6), use this link instead:
+# https://github.com/toolicious/home-on-fire/releases/download/v1.5.2-dev02/home-on-fire.apk
 
 # Connect (Fire TV IP from Settings → My Fire TV → About → Network)
 adb connect <fire-tv-ip>:5555
@@ -350,7 +355,7 @@ adb connect <fire-tv-ip>:5555
 # Install (use -r for updates over an existing install)
 adb install home-on-fire.apk
 
-# Grant the permission, only once. Fire OS 7 and 8:
+# Grant the permission, only once. Fire OS 7, 8 and 14:
 adb shell pm grant io.github.toolicious.homeonfire android.permission.WRITE_SECURE_SETTINGS
 
 # Fire OS 6, instead of the line above:
@@ -375,20 +380,23 @@ no XML layouts. Just `aapt2` + `javac` + `d8`.
 ```
 git clone https://github.com/toolicious/home-on-fire
 cd home-on-fire
-./build.ps1        # PowerShell wrapper; auto-bumps versionCode + name
+./build.ps1 -NoBump        # PowerShell wrapper
 ```
 
 Defaults:
 
 - `minSdkVersion 21`, `targetSdkVersion 34`.
-- The build script looks for a keystore at
-  `keystore/home-on-fire.keystore`. If you forked the repo,
-  generate your own with `keytool -genkey -v -keystore ...`.
-  The bundled keystore is in `.gitignore` for a reason.
+- The build script expects a keystore outside the repo, at
+  `../../_signing/home-on-fire.keystore`. Generate your own with
+  `keytool -genkey -v -keystore ...`. Next to it, create the file
+  `home-on-fire.properties` with the line
+  `storePass=<keystore password>`.
+- Without `-NoBump`, the script raises the versionCode and the last part
+  of the version name first. That needs a plain name like `1.5.2`. With
+  `1.5.2-dev02` it stops.
 - The build script pushes the APK to a connected ADB device on
-  success. Pass `-NoInstall` to skip that step, `-NoBump` to skip
-  the version bump (e.g. for purely cosmetic rebuilds). It also runs
-  the plain-Java checks in `test/` and stops if one fails.
+  success. Pass `-NoInstall` to skip that step. It also runs the
+  plain-Java checks in `test/` and stops if one fails.
 
 Manual pipeline if you'd rather not use the script:
 
@@ -402,8 +410,8 @@ Manual pipeline if you'd rather not use the script:
 4. `d8 --lib <android.jar> --output build/dex <classes>`
 5. Inject `classes.dex` into the APK with `jar uf`.
 6. `zipalign -p 4 build/unsigned-with-dex.apk build/aligned.apk`
-7. `apksigner sign --ks keystore/home-on-fire.keystore --out
-   home-on-fire.apk build/aligned.apk`
+7. `apksigner sign --ks <keystore> --out home-on-fire.apk
+   build/aligned.apk`
 
 ---
 
