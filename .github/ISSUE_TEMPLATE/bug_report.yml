@@ -1,0 +1,45 @@
+name: Bug report
+description: Something doesn't work as expected
+body:
+  - type: input
+    id: device
+    attributes:
+      label: Device
+      placeholder: Fire TV Stick 4K, 1st gen
+    validations:
+      required: true
+  - type: input
+    id: fire-os
+    attributes:
+      label: Fire OS version
+      description: You can find it in the Fire TV settings under About.
+      placeholder: 6.7.1.1
+    validations:
+      required: true
+  - type: input
+    id: app-version
+    attributes:
+      label: Home on Fire version
+      placeholder: 1.5.2
+    validations:
+      required: true
+  - type: input
+    id: launcher
+    attributes:
+      label: Launcher
+      placeholder: Projectivy 4.74
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happens?
+      description: Please describe what you did and what went wrong.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log (optional)
+      description: If you can, turn on Verbose logging in Home on Fire and repeat the problem. Then paste the output of `adb logcat -d -v time -s HomeOnFire:V ActivityManager:I ActivityTaskManager:I`.
+      render: text
